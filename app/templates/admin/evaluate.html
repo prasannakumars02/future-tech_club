@@ -1,7 +1,33 @@
 {% extends 'base.html' %}
 {% block content %}
 <h2>Admin Evaluation – {{ team.team_code }}</h2>
-<p>{{ team.project_title }}</p>
+<p>{{ team.project_title or team.name or 'Project details not submitted' }}</p>
+<section class="surface-card mb-3">
+  <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
+    <div>
+      <h3>Team and project details</h3>
+      <div><strong>Team:</strong> {{ team.name or team.team_code }} · <strong>Leader:</strong> {{ team.leader_name or 'Not listed' }}</div>
+      <div><strong>Domain:</strong> {{ team.domain.name if team.domain else 'Not assigned' }} · <strong>Status:</strong> {{ team.registration_status }}</div>
+      {% if team.department or team.year %}<div><strong>Department / year:</strong> {{ team.department or '—' }}{% if team.year %} · {{ team.year }}{% endif %}</div>{% endif %}
+    </div>
+    <a class="btn btn-sm btn-outline-primary" href="{{ url_for('main.team_details', team_id=team.id) }}">Open full team details</a>
+  </div>
+  {% if team.abstract or team.problem_statement or team.objectives or team.technologies %}
+  <div class="row g-3 mt-2">
+    {% if team.abstract %}<div class="col-12"><strong>Abstract</strong><div class="project-copy">{{ team.abstract|rich_text }}</div></div>{% endif %}
+    {% if team.problem_statement %}<div class="col-md-6"><strong>Problem statement</strong><div class="project-copy">{{ team.problem_statement|rich_text }}</div></div>{% endif %}
+    {% if team.objectives %}<div class="col-md-6"><strong>Objectives</strong><div class="project-copy">{{ team.objectives|rich_text }}</div></div>{% endif %}
+    {% if team.technologies %}<div class="col-12"><strong>Technologies</strong><div class="project-copy">{{ team.technologies|rich_text }}</div></div>{% endif %}
+  </div>
+  {% else %}<p class="muted mt-2 mb-0">Project description has not been submitted yet.</p>{% endif %}
+  <h4 class="mt-3">Team members · {{ team.members|length }}</h4>
+  <div class="d-flex flex-wrap gap-2">{% for member in team.members %}<span class="info-chip">{{ member.full_name }}{% if member.prn %} · {{ member.prn }}{% endif %}</span>{% else %}<span class="muted">No team members listed.</span>{% endfor %}</div>
+  <h4 class="mt-3">Presentation files</h4>
+  <div class="d-flex flex-wrap gap-2">
+    {% for video in team.videos %}<a class="btn btn-sm btn-outline-primary" href="{{ url_for('main.view_project_video', video_id=video.id) }}">Watch presentation video</a>{% else %}<span class="muted">No video uploaded.</span>{% endfor %}
+    {% for submission in team.submissions %}<a class="btn btn-sm btn-outline-primary" href="{{ url_for('main.download_team_submission', submission_id=submission.id) }}">{{ submission.original_name }}</a>{% else %}<span class="muted">No PPT or documentation uploaded.</span>{% endfor %}
+  </div>
+</section>
 {% if proposals %}
 <section class="surface-card mb-3">
   <h3>Mentor proposals</h3>

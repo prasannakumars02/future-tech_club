@@ -19,11 +19,13 @@
     <tbody>{% for row in score_rows %}{% for evaluation in row.judge_evaluations %}
       {% set team = row.team %}
       <tr>
-        <td><strong>{{ team.team_code }}</strong></td>
+        <td><a href="{{ url_for('main.team_details', team_id=team.id) }}"><strong>{{ team.team_code }}</strong></a></td>
         <td>{{ team.leader_name or team.name or '—' }}</td>
         <td>{{ team.domain.name if team.domain else 'Not assigned' }}</td>
         <td>{{ evaluation.judge.display_name or evaluation.judge.username }}</td>
-        <td><strong>{{ '%.1f'|format(evaluation.total) }}</strong> / 60</td>
+        <td><strong>{{ '%.1f'|format(evaluation.total) }}</strong> / 60
+          <details class="small"><summary>Question marks</summary>{% for key,label,max in [('problem','Problem relevance',8),('innovation','Innovation',10),('implementation','Implementation',12),('prototype','Prototype',15),('impact','Impact',5),('presentation','Presentation',5),('qa','Question and answer',5)] %}<div>{{ label }}: {{ '%.1f'|format(evaluation|attr(key)) }} / {{ max }}</div>{% endfor %}</details>
+        </td>
         <td><span class="badge text-bg-{{ 'success' if evaluation.approved else 'warning' }}">{{ 'Approved' if evaluation.approved else 'Awaiting approval' }}</span></td>
         <td>{{ evaluation.submitted_at.strftime('%d %b %Y %H:%M') }}</td>
         <td class="text-nowrap">
@@ -43,11 +45,13 @@
     <thead><tr><th>Team_ID</th><th>Leader</th><th>Domain</th><th>Project</th><th>Admin marks</th><th>Status</th><th>Action</th></tr></thead>
     <tbody>{% for row in score_rows %}{% set team = row.team %}
       <tr>
-        <td><strong>{{ team.team_code }}</strong></td>
+        <td><a href="{{ url_for('main.team_details', team_id=team.id) }}"><strong>{{ team.team_code }}</strong></a></td>
         <td>{{ team.leader_name or team.name or '—' }}</td>
         <td>{{ team.domain.name if team.domain else 'Not assigned' }}</td>
         <td>{{ team.project_title or 'Not submitted' }}</td>
-        <td><strong>{{ '%.1f'|format(row.admin_score.total) }}</strong> / 40</td>
+        <td><strong>{{ '%.1f'|format(row.admin_score.total) }}</strong> / 40
+          <details class="small"><summary>Question marks</summary>{% for key,label,max in [('development','Development',10),('teamwork','Teamwork',10),('documentation','Documentation',8),('discipline','Discipline',6),('feasibility','Feasibility',6)] %}<div>{{ label }}: {{ '%.1f'|format(row.admin_score|attr(key)) }} / {{ max }}</div>{% endfor %}</details>
+        </td>
         <td><span class="badge text-bg-{{ 'success' if row.admin_score.finalized else 'warning' }}">{{ 'Approved' if row.admin_score.finalized else 'Entered · not approved' }}</span></td>
         <td><a class="btn btn-sm btn-outline-primary" href="{{ url_for('main.admin_evaluation', team_id=team.id) }}">Edit admin 40</a></td>
       </tr>
@@ -60,7 +64,7 @@
     <thead><tr><th>Team_Id</th><th>Leader</th><th>Domain</th><th>Project</th><th>40 marks</th><th>60 marks</th><th>100 marks</th><th>Admin actions</th></tr></thead>
     <tbody>{% for row in score_rows %}{% set team = row.team %}
       <tr>
-        <td><strong>{{ team.team_code }}</strong></td>
+        <td><a href="{{ url_for('main.team_details', team_id=team.id) }}"><strong>{{ team.team_code }}</strong></a></td>
         <td>{{ team.leader_name or team.name or '—' }}</td>
         <td>{{ team.domain.name if team.domain else 'Not assigned' }}</td>
         <td>{{ team.project_title or 'Not submitted' }}</td>
@@ -68,6 +72,7 @@
           {% if row.admin_score %}
             <strong>{{ '%.1f'|format(row.admin_score.total) }}</strong> / 40
             <div class="small {{ 'text-success' if row.admin_score.finalized else 'text-warning' }}">{{ 'Approved' if row.admin_score.finalized else 'Entered · not approved' }}</div>
+            <details class="small mt-1"><summary>Question marks</summary>{% for key,label,max in [('development','Development',10),('teamwork','Teamwork',10),('documentation','Documentation',8),('discipline','Discipline',6),('feasibility','Feasibility',6)] %}<div>{{ label }}: {{ '%.1f'|format(row.admin_score|attr(key)) }} / {{ max }}</div>{% endfor %}</details>
           {% endif %}
           {% for proposal in row.mentor_proposals %}
             <div class="small text-warning">Mentor {{ proposal.mentor.display_name or proposal.mentor.username }}: {{ '%.1f'|format(proposal.total) }} / 40 · {{ proposal.status }}</div>
@@ -80,6 +85,7 @@
         </td>
         <td>
           {% if row.sixty_score is not none %}<strong>{{ '%.1f'|format(row.sixty_score) }}</strong> / 60<div class="small muted">{{ row.judge_evaluations|length }} judge evaluation(s)</div>
+            {% for evaluation in row.judge_evaluations %}<details class="small mt-1"><summary>{{ evaluation.judge.display_name or evaluation.judge.username }} · {{ 'Approved' if evaluation.approved else 'Pending' }} questions</summary>{% for key,label,max in [('problem','Problem relevance',8),('innovation','Innovation',10),('implementation','Implementation',12),('prototype','Prototype',15),('impact','Impact',5),('presentation','Presentation',5),('qa','Question and answer',5)] %}<div>{{ label }}: {{ '%.1f'|format(evaluation|attr(key)) }} / {{ max }}</div>{% endfor %}</details>{% endfor %}
           {% else %}<span class="muted">Not entered</span>{% endif %}
         </td>
         <td>{% if row.total_score is not none %}<strong>{{ '%.1f'|format(row.total_score) }}</strong> / 100{% else %}<span class="muted">Incomplete</span>{% endif %}</td>

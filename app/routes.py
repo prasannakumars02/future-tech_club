@@ -3448,6 +3448,187 @@ def download_event_backup():
                     text_stream.flush()
                     text_stream.detach()
 
+        question_labels = {
+            "admin": (
+                ("development", "Project Development & Progress", 10),
+                ("teamwork", "Teamwork & Individual Contribution", 10),
+                ("documentation", "Documentation & Preparation", 8),
+                ("discipline", "Discipline & Participation", 6),
+                ("feasibility", "Effort & Feasibility", 6),
+            ),
+            "judge": (
+                ("problem", "Problem Identification & Relevance", 8),
+                ("innovation", "Innovation & Creativity", 10),
+                ("implementation", "Technical Implementation", 12),
+                ("prototype", "Working Model / Prototype Demonstration", 15),
+                ("impact", "Real-World Impact / Social Benefits", 5),
+                ("presentation", "Presentation & Communication", 5),
+                ("qa", "Question and Answer", 5),
+            ),
+            "mentor": (
+                ("development", "Project Development & Progress", 10),
+                ("teamwork", "Teamwork & Individual Contribution", 10),
+                ("documentation", "Documentation & Preparation", 8),
+                ("discipline", "Discipline & Participation", 6),
+                ("feasibility", "Effort & Feasibility", 6),
+            ),
+        }
+        team_codes = {
+            team.id: team.team_code for team in Team.query.order_by(Team.id).all()
+        }
+        with archive.open("data/evaluation_question_marks.csv", "w") as csv_bytes:
+            text_stream = io.TextIOWrapper(
+                csv_bytes, encoding="utf-8-sig", newline=""
+            )
+            writer = csv.writer(text_stream)
+            writer.writerow([
+                "team_id", "team_code", "evaluation_type", "evaluator",
+                "question", "marks", "maximum", "approval_status", "submitted_at",
+            ])
+            for evaluation_type, records, fields, status_for in (
+                (
+                    "admin",
+                    AdminEvaluation.query.order_by(AdminEvaluation.team_id).all(),
+                    question_labels["admin"],
+                    lambda item: "Approved" if item.finalized else "Pending approval",
+                ),
+                (
+                    "judge",
+                    Evaluation.query.order_by(Evaluation.team_id, Evaluation.judge_id).all(),
+                    question_labels["judge"],
+                    lambda item: (
+                        "Approved" if item.approved
+                        else "Pending approval" if item.finalized
+                        else "Draft"
+                    ),
+                ),
+                (
+                    "mentor",
+                    MentorEvaluation.query.order_by(
+                        MentorEvaluation.team_id, MentorEvaluation.mentor_id
+                    ).all(),
+                    question_labels["mentor"],
+                    lambda item: item.status,
+                ),
+            ):
+                for evaluation in records:
+                    evaluator = (
+                        evaluation.judge.display_name or evaluation.judge.username
+                        if evaluation_type == "judge"
+                        else evaluation.mentor.display_name or evaluation.mentor.username
+                        if evaluation_type == "mentor"
+                        else "Admin"
+                    )
+                    submitted_at = getattr(
+                        evaluation, "submitted_at", None
+                    ) or getattr(evaluation, "reviewed_at", None)
+                    for field, label, maximum in fields:
+                        writer.writerow([
+                            evaluation.team_id,
+                            team_codes[evaluation.team_id],
+                            evaluation_type,
+                            evaluator,
+                            label,
+                            getattr(evaluation, field),
+                            maximum,
+                            status_for(evaluation),
+                            submitted_at.isoformat() if submitted_at else "",
+                        ])
+            text_stream.flush()
+            text_stream.detach()
+
+        teams = Team.query.order_by(Team.team_code).all()
+        approved_judges_by_team = {}
+        for evaluation in Evaluation.query.filter_by(
+            finalized=True, approved=True
+        ).order_by(Evaluation.team_id, Evaluation.judge_id).all():
+            approved_judges_by_team.setdefault(evaluation.team_id, []).append(
+                evaluation
+            )
+        finalized_admin_scores = {
+            evaluation.team_id: evaluation
+            for evaluation in AdminEvaluation.query.filter_by(
+                finalized=True
+            ).all()
+        }
+        with archive.open(
+            "data/approved_evaluation_100_marks.csv", "w"
+        ) as csv_bytes:
+            text_stream = io.TextIOWrapper(
+                csv_bytes, encoding="utf-8-sig", newline=""
+            )
+            writer = csv.writer(text_stream)
+            admin_fields = question_labels["admin"]
+            judge_fields = question_labels["judge"]
+            writer.writerow(
+                ["team_id", "team_code", "approved_judge_count"]
+                + [
+                    f"judge_{field}_average_out_of_{maximum}"
+                    for field, _, maximum in judge_fields
+                ]
+                + ["judge_score_out_of_60"]
+                + [
+                    f"admin_{field}_out_of_{maximum}"
+                    for field, _, maximum in admin_fields
+                ]
+                + [
+                    "admin_score_out_of_40",
+                    "approved_total_out_of_100",
+                    "completion_status",
+                ]
+            )
+            for team in teams:
+                judge_evaluations = approved_judges_by_team.get(team.id, [])
+                admin_score = finalized_admin_scores.get(team.id)
+                judge_total = (
+                    sum(evaluation.total for evaluation in judge_evaluations)
+                    / len(judge_evaluations)
+                    if judge_evaluations else None
+                )
+                approved_total = (
+                    judge_total + admin_score.total
+                    if judge_total is not None and admin_score else None
+                )
+                if judge_total is not None and admin_score:
+                    completion_status = "Complete"
+                elif judge_total is None and admin_score is None:
+                    completion_status = (
+                        "Awaiting approved judge and finalized admin marks"
+                    )
+                elif judge_total is None:
+                    completion_status = "Awaiting approved judge marks"
+                else:
+                    completion_status = "Awaiting finalized admin marks"
+
+                judge_question_averages = [
+                    (
+                        sum(
+                            getattr(evaluation, field)
+                            for evaluation in judge_evaluations
+                        )
+                        / len(judge_evaluations)
+                        if judge_evaluations else ""
+                    )
+                    for field, _, _ in judge_fields
+                ]
+                admin_question_marks = [
+                    getattr(admin_score, field) if admin_score else ""
+                    for field, _, _ in admin_fields
+                ]
+                writer.writerow(
+                    [team.id, team.team_code, len(judge_evaluations)]
+                    + judge_question_averages
+                    + [judge_total if judge_total is not None else ""]
+                    + admin_question_marks
+                    + [
+                        admin_score.total if admin_score else "",
+                        approved_total if approved_total is not None else "",
+                        completion_status,
+                    ]
+                )
+            text_stream.flush()
+            text_stream.detach()
+
         upload_folder = current_app.config["UPLOAD_FOLDER"]
         if os.path.isdir(upload_folder):
             for root, directory_names, filenames in os.walk(
@@ -3476,6 +3657,10 @@ def download_event_backup():
                     "database_dialect": dialect,
                     "database_snapshot_included": dialect == "sqlite",
                     "table_exports": table_names,
+                    "question_wise_score_export": "data/evaluation_question_marks.csv",
+                    "approved_100_mark_evaluation_export": (
+                        "data/approved_evaluation_100_marks.csv"
+                    ),
                     "password_hashes_in_user_csv": "redacted",
                     "uploaded_files": included_uploads,
                 },
@@ -4019,6 +4204,7 @@ def team_dashboard():
         certificates=certificates_for_user(current_user),
         videos=ProjectVideo.query.filter_by(team_id=team.id)
         .order_by(ProjectVideo.uploaded_at.desc()).all(),
+        score_details=approved_team_score_details(team),
         results=team_results(team) if final_results_available else None,
         domain_rankings=ranked_domain_teams(team.domain_id)
         if team.domain_id and domain_result_published(team.domain_id) else [],
@@ -4120,6 +4306,7 @@ def register_team_member():
         certificates=certificates_for_user(current_user),
         videos=ProjectVideo.query.filter_by(team_id=team.id)
         .order_by(ProjectVideo.uploaded_at.desc()).all(),
+        score_details=approved_team_score_details(team),
         new_member_credentials={"username": username, "password": password},
     )
 
@@ -4203,6 +4390,49 @@ def view_project_video(video_id):
     )
 
 
+@main.route("/teams/<int:team_id>/details")
+@login_required
+def team_details(team_id):
+    team = db.session.get(Team, team_id)
+    if not team or not can_view_team(current_user, team):
+        abort(404)
+
+    is_staff = current_user.role in {"admin", "mentor", "coordinator"}
+    score_details = approved_team_score_details(team)
+    if current_user.role == "admin":
+        judge_evaluations = Evaluation.query.filter_by(team_id=team.id).order_by(
+            Evaluation.judge_id
+        ).all()
+        mentor_evaluations = MentorEvaluation.query.filter_by(
+            team_id=team.id
+        ).order_by(MentorEvaluation.submitted_at.desc()).all()
+    elif current_user.role == "coordinator":
+        judge_evaluations = score_details["judges"]
+        mentor_evaluations = MentorEvaluation.query.filter_by(
+            team_id=team.id
+        ).order_by(MentorEvaluation.submitted_at.desc()).all()
+    elif current_user.role == "mentor":
+        judge_evaluations = score_details["judges"]
+        mentor_evaluations = MentorEvaluation.query.filter_by(
+            team_id=team.id, mentor_id=current_user.id
+        ).order_by(MentorEvaluation.submitted_at.desc()).all()
+    else:
+        judge_evaluations = []
+        mentor_evaluations = []
+
+    return render_template(
+        "team/details.html",
+        team=team,
+        is_staff=is_staff,
+        score_details=score_details,
+        judge_evaluations=judge_evaluations,
+        mentor_evaluations=mentor_evaluations,
+        admin_score=AdminEvaluation.query.filter_by(
+            team_id=team.id, finalized=True
+        ).first(),
+    )
+
+
 @main.route("/member")
 @roles_required("team_member")
 def member_dashboard():
@@ -4217,6 +4447,7 @@ def member_dashboard():
         member=current_user.member_record,
         certificates=certificates_for_user(current_user),
         videos=ProjectVideo.query.filter_by(team_id=team.id).all(),
+        score_details=approved_team_score_details(team),
         results=team_results(team) if final_results_available else None,
         domain_rankings=ranked_domain_teams(team.domain_id)
         if team.domain_id and domain_result_published(team.domain_id) else [],
@@ -5383,9 +5614,13 @@ def simple_dashboard(role):
         } if current_user.role == "mentor" else {},
         mentor_proposals={
             team.id: MentorEvaluation.query.filter_by(
-                team_id=team.id, status="Approved"
-            )
-            .order_by(MentorEvaluation.submitted_at.desc()).all()
+                team_id=team.id,
+                **(
+                    {"mentor_id": current_user.id}
+                    if current_user.role == "mentor"
+                    else {}
+                ),
+            ).order_by(MentorEvaluation.submitted_at.desc()).all()
             for team in teams
         },
         certificates=certificates_for_user(current_user),

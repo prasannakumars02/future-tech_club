@@ -1,0 +1,110 @@
+{% extends 'base.html' %}
+{% block title %}{{ team.team_code }} · Team details{% endblock %}
+{% block content %}
+<div class="dashboard-intro">
+  <div>
+    <div class="dashboard-kicker">TEAM DETAILS · {{ team.team_code }}</div>
+    <h2>{{ team.project_title or team.name or team.team_code }}</h2>
+    <p>{{ team.domain.name if team.domain else 'Domain not assigned' }} · {{ team.registration_status }}</p>
+  </div>
+  {% if current_user.role == 'admin' %}
+  <a class="btn btn-primary" href="{{ url_for('main.admin_evaluation', team_id=team.id) }}">Enter / review admin marks · 40</a>
+  {% elif current_user.role == 'mentor' %}
+  <a class="btn btn-primary" href="{{ url_for('main.simple_dashboard', role='Mentor') }}">Back to mentor dashboard</a>
+  {% elif current_user.role == 'coordinator' %}
+  <a class="btn btn-outline-primary" href="{{ url_for('main.simple_dashboard', role='Coordinator') }}">Back to coordinator dashboard</a>
+  {% else %}
+  <a class="btn btn-outline-primary" href="{{ url_for('main.team_dashboard') if current_user.role == 'team_leader' else url_for('main.member_dashboard') }}">Back to dashboard</a>
+  {% endif %}
+</div>
+
+{% if score_details.total is not none %}
+<section class="surface-card mb-4">
+  {% if is_staff %}
+  <p class="muted mb-2">Approved evaluation components</p>
+  <div class="row g-3">
+    <div class="col-sm-4"><div class="stat"><h2>{{ '%.1f'|format(score_details.admin_score.total) }} / 40</h2><div class="stat-label">Approved admin / mentor 40</div></div></div>
+    <div class="col-sm-4"><div class="stat"><h2>{{ '%.1f'|format(score_details.total - score_details.admin_score.total) }} / 60</h2><div class="stat-label">Approved judge score</div></div></div>
+    <div class="col-sm-4"><div class="stat"><h2>{{ '%.1f'|format(score_details.total) }} / 100</h2><div class="stat-label">Approved total</div></div></div>
+  </div>
+  {% else %}
+  <div class="stat"><h2>{{ '%.1f'|format(score_details.total) }} / 100</h2><div class="stat-label">Approved evaluation total</div></div>
+  {% endif %}
+</section>
+{% endif %}
+
+<div class="row g-3">
+  <div class="col-lg-7">
+    <section class="surface-card h-100">
+      <h3>Project details</h3>
+      <div class="small muted mt-3">ABSTRACT</div><div class="project-copy">{{ (team.abstract or 'Not submitted')|rich_text }}</div>
+      <div class="row g-3 mt-1">
+        <div class="col-md-6"><div class="small muted">Problem statement</div><div class="project-copy">{{ (team.problem_statement or 'Not submitted')|rich_text }}</div></div>
+        <div class="col-md-6"><div class="small muted">Objectives</div><div class="project-copy">{{ (team.objectives or 'Not submitted')|rich_text }}</div></div>
+        <div class="col-12"><div class="small muted">Technologies</div><div class="project-copy">{{ (team.technologies or 'Not submitted')|rich_text }}</div></div>
+      </div>
+      <div class="d-flex flex-wrap gap-2 mt-3">
+        {% for video in team.videos %}
+        <a class="btn btn-sm btn-outline-primary" href="{{ url_for('main.view_project_video', video_id=video.id) }}">Watch presentation video</a>
+        {% else %}<span class="muted">No presentation video uploaded.</span>{% endfor %}
+        {% for submission in team.submissions %}
+        <a class="btn btn-sm btn-outline-primary" href="{{ url_for('main.download_team_submission', submission_id=submission.id) }}">{{ submission.original_name }}</a>
+        {% else %}<span class="muted">No PPT or documentation uploaded.</span>{% endfor %}
+      </div>
+    </section>
+  </div>
+  <div class="col-lg-5">
+    <section class="surface-card h-100">
+      <h3>Team information</h3>
+      <div class="member-row"><strong>Team ID</strong><div>{{ team.team_code }}</div></div>
+      <div class="member-row"><strong>Team name</strong><div>{{ team.name or '—' }}</div></div>
+      <div class="member-row"><strong>Leader</strong><div>{{ team.leader_name or '—' }}</div></div>
+      <div class="member-row"><strong>Department / year</strong><div>{{ team.department or '—' }}{% if team.year %} · {{ team.year }}{% endif %}</div></div>
+      <div class="member-row"><strong>Contact</strong><div>{{ team.email or '—' }}{% if team.phone %} · {{ team.phone }}{% endif %}</div></div>
+      <h4 class="mt-4">Members · {{ team.members|length }}</h4>
+      {% for member in team.members %}
+      <div class="member-row"><strong>{{ member.full_name }}</strong><div class="small muted">{{ member.prn }}{% if member.roll_number %} · {{ member.roll_number }}{% endif %}</div><div class="small">{{ member.department }}{% if member.year %} · {{ member.year }}{% endif %}</div></div>
+      {% else %}<p class="muted">No team members registered.</p>{% endfor %}
+    </section>
+  </div>
+</div>
+
+{% if is_staff %}
+<section class="surface-card mt-4">
+  <h3>Evaluation review</h3>
+  {% if current_user.role == 'admin' %}
+  {% for evaluation in judge_evaluations %}
+  <details class="member-row">
+    <summary>Judge · {{ evaluation.judge.display_name or evaluation.judge.username }} · {{ '%.1f'|format(evaluation.total) }} / 60 · {{ 'Approved' if evaluation.approved else 'Awaiting approval' }}</summary>
+    <div class="mt-2">{% for key,label,max in [('problem','Problem identification & relevance',8),('innovation','Innovation & creativity',10),('implementation','Technical implementation',12),('prototype','Working model / prototype',15),('impact','Real-world impact',5),('presentation','Presentation & communication',5),('qa','Question and answer',5)] %}<div class="d-flex justify-content-between"><span>{{ label }}</span><strong>{{ '%.1f'|format(evaluation|attr(key)) }} / {{ max }}</strong></div>{% endfor %}</div>
+    <div class="d-flex gap-2 mt-2">
+      <a class="btn btn-sm btn-outline-primary" href="{{ url_for('main.edit_judge_evaluation', evaluation_id=evaluation.id) }}">Edit judge marks</a>
+      {% if not evaluation.approved %}<form method="post" action="{{ url_for('main.approve_judge_evaluation', evaluation_id=evaluation.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-sm btn-success">Approve judge marks</button></form>{% endif %}
+    </div>
+  </details>
+  {% else %}<p class="muted">No judge evaluation has been submitted.</p>{% endfor %}
+  {% endif %}
+  {% for proposal in mentor_evaluations %}
+  <details class="member-row">
+    <summary>Mentor proposal · {{ proposal.mentor.display_name or proposal.mentor.username }} · {{ '%.1f'|format(proposal.total) }} / 40 · {{ proposal.status }}</summary>
+    <div class="mt-2">{% for key,label,max in [('development','Project development & progress',10),('teamwork','Teamwork & individual contribution',10),('documentation','Documentation & preparation',8),('discipline','Discipline & participation',6),('feasibility','Effort & feasibility',6)] %}<div class="d-flex justify-content-between"><span>{{ label }}</span><strong>{{ '%.1f'|format(proposal|attr(key)) }} / {{ max }}</strong></div>{% endfor %}</div>
+    {% if current_user.role == 'admin' and proposal.status == 'Pending' %}<a class="btn btn-sm btn-outline-primary mt-2" href="{{ url_for('main.admin_evaluation', team_id=team.id, proposal_id=proposal.id) }}">Review / approve this 40-mark proposal</a>{% endif %}
+  </details>
+  {% else %}<p class="muted">No mentor evaluation proposal has been submitted.</p>{% endfor %}
+  {% if admin_score %}
+  <details class="member-row">
+    <summary>Approved admin / mentor score · {{ '%.1f'|format(admin_score.total) }} / 40</summary>
+    <div class="mt-2">{% for key,label,max in [('development','Project development & progress',10),('teamwork','Teamwork & individual contribution',10),('documentation','Documentation & preparation',8),('discipline','Discipline & participation',6),('feasibility','Effort & feasibility',6)] %}<div class="d-flex justify-content-between"><span>{{ label }}</span><strong>{{ '%.1f'|format(admin_score|attr(key)) }} / {{ max }}</strong></div>{% endfor %}</div>
+  </details>
+  {% endif %}
+  {% if current_user.role != 'admin' %}
+  {% for evaluation in judge_evaluations %}
+  <details class="member-row">
+    <summary>Approved judge score · {{ evaluation.judge.display_name or evaluation.judge.username }} · {{ '%.1f'|format(evaluation.total) }} / 60</summary>
+    <div class="mt-2">{% for key,label,max in [('problem','Problem identification & relevance',8),('innovation','Innovation & creativity',10),('implementation','Technical implementation',12),('prototype','Working model / prototype',15),('impact','Real-world impact',5),('presentation','Presentation & communication',5),('qa','Question and answer',5)] %}<div class="d-flex justify-content-between"><span>{{ label }}</span><strong>{{ '%.1f'|format(evaluation|attr(key)) }} / {{ max }}</strong></div>{% endfor %}</div>
+  </details>
+  {% endfor %}
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

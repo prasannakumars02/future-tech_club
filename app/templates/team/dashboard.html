@@ -19,6 +19,7 @@
   <div><div class="dashboard-kicker">TEAM LEADER DASHBOARD</div><h2>{{ team.name or team.team_code }}</h2><p>{{ team.domain.name if team.domain else 'Choose a domain with your event admin' }}</p></div>
   <span class="badge rounded-pill fs-6 text-bg-{{ 'success' if team.registration_status == 'Approved' else 'secondary' }}">{{ team.registration_status }}</span>
 </div>
+{% if score_details.total is not none %}<section class="surface-card mb-4"><div class="stat"><h2>{{ '%.1f'|format(score_details.total) }} / 100</h2><div class="stat-label">Approved evaluation total</div></div></section>{% endif %}
 <div class="mb-4"><a class="btn btn-primary" href="{{ url_for('main.team_workspace', team_id=team.id) }}">Team tasks &amp; chat</a></div>
 <div class="row g-3 mb-4">
   <div class="col-6 col-lg-3"><div class="stat"><h2>{{ team.team_code }}</h2><div class="stat-label">Team ID</div></div></div>

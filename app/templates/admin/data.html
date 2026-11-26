@@ -9,7 +9,7 @@
 </div>
 <section class="surface-card">
   <h3>Complete event backup</h3>
-  <p>The ZIP contains a SQLite database snapshot when the application uses SQLite, CSV exports of every application table, and uploaded event files such as project videos. Password hashes are excluded from the user CSV export; the database snapshot itself contains the application’s stored password hashes.</p>
+  <p>The ZIP contains a SQLite database snapshot when the application uses SQLite, CSV exports of every application table, a question-by-question evaluation CSV, an approved 100-mark evaluation sheet with judge averages and finalized admin marks per team, and uploaded event files such as project videos. The 100-mark sheet leaves incomplete totals blank and includes a completion status. Password hashes are excluded from the user CSV export; the database snapshot itself contains the application’s stored password hashes.</p>
   <p class="small muted">This download contains private account and event data. Store it securely and limit access to trusted administrators.</p>
   <a class="btn btn-primary" href="{{ url_for('main.download_event_backup') }}">Download complete backup (.zip)</a>
 </section>

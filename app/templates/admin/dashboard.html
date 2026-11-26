@@ -32,7 +32,7 @@
           <thead><tr><th>Team</th><th>Domain</th><th>Project</th><th>Members</th><th>Video</th><th>Status</th></tr></thead>
           <tbody>{% for team in all_teams %}
           <tr>
-            <td><strong>{{ team.team_code }}</strong><div class="small muted">{{ team.leader_name or team.name }}</div></td>
+            <td><a href="{{ url_for('main.team_details', team_id=team.id) }}"><strong>{{ team.team_code }}</strong></a><div class="small muted">{{ team.leader_name or team.name }}</div></td>
             <td>{{ team.domain.code if team.domain else '—' }}</td>
             <td>{{ team.project_title or 'Not submitted' }}</td>
             <td>{{ team.members|length }}</td>
@@ -106,7 +106,7 @@
 <section class="surface-card p-0 overflow-hidden mb-4"><div class="table-responsive"><table class="table table-hover mb-0 align-middle">
   <thead><tr><th>Team</th><th>Domain</th><th>Judge evaluations</th><th>Admin score / 40</th><th>Mentor proposal</th><th>Action</th></tr></thead><tbody>
   {% for entry in evaluation_progress %}<tr>
-    <td>{{ entry.team.team_code }}</td><td>{{ entry.team.domain.code if entry.team.domain else 'Unassigned' }}</td>
+    <td><a href="{{ url_for('main.team_details', team_id=entry.team.id) }}">{{ entry.team.team_code }}</a></td><td>{{ entry.team.domain.code if entry.team.domain else 'Unassigned' }}</td>
     <td>{% if entry.assigned_judges %}{{ entry.finalized_judges }} / {{ entry.assigned_judges }} approved{% if entry.submitted_judges > entry.finalized_judges %}<div class="small text-warning">{{ entry.submitted_judges - entry.finalized_judges }} awaiting admin approval</div>{% endif %}{% else %}No judges assigned{% endif %}</td>
     <td>{% if entry.admin_score and entry.admin_score.finalized %}<strong>{{ '%.1f'|format(entry.admin_score.total) }} / 40</strong> · Final{% elif entry.admin_score %}{{ '%.1f'|format(entry.admin_score.total) }} / 40 · Reopened{% else %}Not entered{% endif %}</td>
     <td>{% if entry.mentor_proposal %}{{ '%.1f'|format(entry.mentor_proposal.total) }} / 40 · {{ entry.mentor_proposal.status }}{% else %}Not submitted{% endif %}</td>

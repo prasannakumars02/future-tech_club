@@ -95,7 +95,7 @@ class CoreWorkflowTests(unittest.TestCase):
             data={"username": username, "password": password, "role": role},
         )
 
-    def test_team_scores_are_hidden_until_final_leaderboard_is_announced(self):
+    def test_team_members_see_only_approved_total_before_leaderboard(self):
         with self.app.app_context():
             team = Team.query.filter_by(team_code="FT_01").one()
             team.domain_id = Domain.query.order_by(Domain.id).first().id
@@ -135,7 +135,9 @@ class CoreWorkflowTests(unittest.TestCase):
         self.assertEqual(self.login("FT_01", "ChangeMe123!").status_code, 302)
         leader_page = self.client.get("/team")
         self.assertEqual(leader_page.status_code, 200)
-        self.assertNotIn(b"88.0 / 100", leader_page.data)
+        self.assertIn(b"88.0 / 100", leader_page.data)
+        self.assertNotIn(b"/ 60", leader_page.data)
+        self.assertNotIn(b"/ 40", leader_page.data)
         self.assertIn(b"Published ranking", leader_page.data)
 
         member_client = self.app.test_client()
@@ -144,7 +146,10 @@ class CoreWorkflowTests(unittest.TestCase):
             "password": "MemberPassword123!",
             "role": "team_member",
         }).status_code, 302)
-        self.assertNotIn(b"Final score", member_client.get("/member").data)
+        member_before_leaderboard = member_client.get("/member")
+        self.assertIn(b"88.0 / 100", member_before_leaderboard.data)
+        self.assertNotIn(b"/ 60", member_before_leaderboard.data)
+        self.assertNotIn(b"/ 40", member_before_leaderboard.data)
 
         with self.app.app_context():
             db.session.add(SiteSetting(
@@ -214,6 +219,58 @@ class CoreWorkflowTests(unittest.TestCase):
         self.assertIn(b"32.0 / 40", page.data)
         self.assertIn(b"89.0 / 100", page.data)
         self.assertNotIn(b"17.0 / 40", page.data)
+
+    def test_coordinator_sees_judge_marks_only_after_admin_approval(self):
+        with self.app.app_context():
+            team = Team.query.filter_by(team_code="FT_01").one()
+            coordinator = User(
+                username="approved_score_coordinator",
+                role="coordinator",
+                display_name="Approved Score Coordinator",
+            )
+            coordinator.set_password("CoordinatorPassword123!")
+            judge = User(
+                username="coordinator_score_judge",
+                role="judge",
+                display_name="Coordinator Score Judge",
+            )
+            judge.set_password("JudgePassword123!")
+            db.session.add_all([coordinator, judge])
+            db.session.flush()
+            db.session.add_all([
+                CoordinatorTeamAssignment(
+                    coordinator_id=coordinator.id,
+                    team_id=team.id,
+                ),
+                Evaluation(
+                    team_id=team.id,
+                    judge_id=judge.id,
+                    problem=7,
+                    total=51,
+                    finalized=True,
+                    approved=False,
+                ),
+            ])
+            db.session.commit()
+            evaluation_id = Evaluation.query.one().id
+
+        self.assertEqual(self.login(
+            "approved_score_coordinator", "CoordinatorPassword123!"
+        ).status_code, 302)
+        pending_page = self.client.get("/role/Coordinator")
+        self.assertEqual(pending_page.status_code, 200)
+        self.assertNotIn(b"Approved evaluation marks", pending_page.data)
+        self.assertNotIn(b"Coordinator Score Judge", pending_page.data)
+
+        with self.app.app_context():
+            evaluation = db.session.get(Evaluation, evaluation_id)
+            evaluation.approved = True
+            db.session.commit()
+        approved_page = self.client.get("/role/Coordinator")
+        self.assertIn(b"Approved evaluation marks", approved_page.data)
+        self.assertIn(b"Coordinator Score Judge", approved_page.data)
+        self.assertIn(b"51.0 / 60", approved_page.data)
+        self.assertIn(b"7.0 / 8", approved_page.data)
 
     def test_team_tasks_and_group_or_direct_chat_are_team_scoped(self):
         with self.app.app_context():
@@ -2252,6 +2309,58 @@ class CoreWorkflowTests(unittest.TestCase):
         self.assertIn(b"FT_02", response.data)
 
     def test_admin_can_download_complete_backup_with_database_exports_and_uploads(self):
+        with self.app.app_context():
+            team = Team.query.filter_by(team_code="FT_01").one()
+            judge = User(username="backup_judge", role="judge")
+            judge.set_password("BackupJudge123!")
+            second_judge = User(username="backup_judge_two", role="judge")
+            second_judge.set_password("BackupJudgeTwo123!")
+            pending_judge = User(username="backup_pending_judge", role="judge")
+            pending_judge.set_password("BackupPendingJudge123!")
+            mentor = User(username="backup_mentor", role="mentor")
+            mentor.set_password("BackupMentor123!")
+            db.session.add_all([judge, second_judge, pending_judge, mentor])
+            db.session.flush()
+            db.session.add_all([
+                AdminEvaluation(
+                    team_id=team.id,
+                    development=9,
+                    total=9,
+                    finalized=True,
+                ),
+                Evaluation(
+                    team_id=team.id,
+                    judge_id=judge.id,
+                    problem=7,
+                    total=7,
+                    finalized=True,
+                    approved=True,
+                ),
+                Evaluation(
+                    team_id=team.id,
+                    judge_id=second_judge.id,
+                    problem=9,
+                    total=9,
+                    finalized=True,
+                    approved=True,
+                ),
+                Evaluation(
+                    team_id=team.id,
+                    judge_id=pending_judge.id,
+                    problem=10,
+                    total=60,
+                    finalized=True,
+                    approved=False,
+                ),
+                MentorEvaluation(
+                    team_id=team.id,
+                    mentor_id=mentor.id,
+                    development=6,
+                    total=6,
+                    status="Pending",
+                ),
+            ])
+            db.session.commit()
         marker_path = os.path.join(self.upload_dir.name, "backup-export-marker.txt")
         with open(marker_path, "w", encoding="utf-8") as marker_file:
             marker_file.write("uploaded event file")
@@ -2278,9 +2387,64 @@ class CoreWorkflowTests(unittest.TestCase):
                 )
                 self.assertIn("database/schema.sql", file_names)
                 self.assertIn("data/team.csv", file_names)
+                self.assertIn("data/evaluation_question_marks.csv", file_names)
+                self.assertIn(
+                    "data/approved_evaluation_100_marks.csv", file_names
+                )
                 self.assertIn("uploads/backup-export-marker.txt", file_names)
                 manifest = json.loads(backup.read("manifest.json"))
                 self.assertTrue(manifest["database_snapshot_included"])
+                self.assertEqual(
+                    manifest["question_wise_score_export"],
+                    "data/evaluation_question_marks.csv",
+                )
+                self.assertEqual(
+                    manifest["approved_100_mark_evaluation_export"],
+                    "data/approved_evaluation_100_marks.csv",
+                )
+                score_rows = list(csv.DictReader(io.StringIO(
+                    backup.read("data/evaluation_question_marks.csv").decode("utf-8-sig")
+                )))
+                judge_problem_row = next(
+                    row for row in score_rows
+                    if row["evaluation_type"] == "judge"
+                    and row["question"] == "Problem Identification & Relevance"
+                )
+                self.assertEqual(judge_problem_row["marks"], "7.0")
+                self.assertEqual(judge_problem_row["maximum"], "8")
+                admin_development_row = next(
+                    row for row in score_rows
+                    if row["evaluation_type"] == "admin"
+                    and row["question"] == "Project Development & Progress"
+                )
+                self.assertEqual(admin_development_row["marks"], "9.0")
+                mentor_development_row = next(
+                    row for row in score_rows
+                    if row["evaluation_type"] == "mentor"
+                    and row["question"] == "Project Development & Progress"
+                )
+                self.assertEqual(mentor_development_row["marks"], "6.0")
+                summary_rows = list(csv.DictReader(io.StringIO(
+                    backup.read(
+                        "data/approved_evaluation_100_marks.csv"
+                    ).decode("utf-8-sig")
+                )))
+                team_score_row = next(
+                    row for row in summary_rows if row["team_code"] == "FT_01"
+                )
+                self.assertEqual(team_score_row["approved_judge_count"], "2")
+                self.assertEqual(
+                    team_score_row["judge_problem_average_out_of_8"], "8.0"
+                )
+                self.assertEqual(team_score_row["judge_score_out_of_60"], "8.0")
+                self.assertEqual(
+                    team_score_row["admin_development_out_of_10"], "9.0"
+                )
+                self.assertEqual(team_score_row["admin_score_out_of_40"], "9.0")
+                self.assertEqual(
+                    team_score_row["approved_total_out_of_100"], "17.0"
+                )
+                self.assertEqual(team_score_row["completion_status"], "Complete")
                 self.assertEqual(
                     manifest["password_hashes_in_user_csv"],
                     "redacted",
@@ -2317,6 +2481,38 @@ class CoreWorkflowTests(unittest.TestCase):
         finally:
             if os.path.exists(marker_path):
                 os.remove(marker_path)
+
+    def test_admin_team_details_show_project_files_and_evaluation_action(self):
+        with self.app.app_context():
+            team = Team.query.filter_by(team_code="FT_01").one()
+            team.project_title = "Team Details Project"
+            team.abstract = "Project overview text"
+            submission = TeamSubmission(
+                team_id=team.id,
+                submission_type="ppt",
+                filename="presentation.pptx",
+                original_name="Team Presentation.pptx",
+            )
+            video = ProjectVideo(team_id=team.id, filename="presentation.mp4")
+            db.session.add_all([submission, video])
+            db.session.commit()
+            team_id = team.id
+
+        self.assertEqual(self.login("admin", "Admin@12345!").status_code, 302)
+        response = self.client.get(f"/teams/{team_id}/details")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"Team Details Project", response.data)
+        self.assertIn(b"Project overview text", response.data)
+        self.assertIn(b"Team Presentation.pptx", response.data)
+        self.assertIn(b"Watch presentation video", response.data)
+        self.assertIn(b"Enter / review admin marks", response.data)
+        evaluation_response = self.client.get(
+            f"/admin/admin-evaluation/{team_id}"
+        )
+        self.assertEqual(evaluation_response.status_code, 200)
+        self.assertIn(b"Team and project details", evaluation_response.data)
+        self.assertIn(b"Team Presentation.pptx", evaluation_response.data)
+        self.assertIn(b"Watch presentation video", evaluation_response.data)
 
     def test_domain_cards_open_rosters_and_admin_only_details(self):
         with self.app.app_context():
@@ -3232,13 +3428,18 @@ class CoreWorkflowTests(unittest.TestCase):
             self.assertIsNone(AdminEvaluation.query.filter_by(team_id=team_id).first())
 
         mentor_dashboard = self.client.get("/role/Mentor")
-        self.assertNotIn(b"35.0 / 40", mentor_dashboard.data)
+        self.assertIn(b"35.0 / 40", mentor_dashboard.data)
         self.assertNotIn(b"Approved evaluation marks", mentor_dashboard.data)
         self.client.post("/logout")
         self.assertEqual(self.login("score_coordinator", "Coord123").status_code, 302)
         coordinator_dashboard = self.client.get("/role/Coordinator")
-        self.assertNotIn(b"35.0 / 40", coordinator_dashboard.data)
-        self.assertNotIn(b"Mentor proposal", coordinator_dashboard.data)
+        self.assertIn(b"35.0 / 40", coordinator_dashboard.data)
+        self.assertIn(b"Mentor-submitted proposal", coordinator_dashboard.data)
+        self.assertNotIn(b"Send proposal to admin", coordinator_dashboard.data)
+        coordinator_team_details = self.client.get(f"/teams/{team_id}/details")
+        self.assertEqual(coordinator_team_details.status_code, 200)
+        self.assertIn(b"Project development &amp; progress", coordinator_team_details.data)
+        self.assertNotIn(b"Review / approve this 40-mark proposal", coordinator_team_details.data)
 
         self.client.post("/logout")
         self.assertEqual(self.login("admin", "Admin@12345!").status_code, 302)
