@@ -21,6 +21,10 @@
 </div>
 {% if score_details.total is not none %}<section class="surface-card mb-4"><div class="stat"><h2>{{ '%.1f'|format(score_details.total) }} / 100</h2><div class="stat-label">Approved evaluation total</div></div></section>{% endif %}
 <div class="mb-4"><a class="btn btn-primary" href="{{ url_for('main.team_workspace', team_id=team.id) }}">Team tasks &amp; chat</a></div>
+{% set can_upload_problem_statements = true %}
+{% set can_replace_problem_statements = false %}
+{% set can_delete_problem_statements = true %}
+{% include 'team/problem_statements.html' %}
 <div class="row g-3 mb-4">
   <div class="col-6 col-lg-3"><div class="stat"><h2>{{ team.team_code }}</h2><div class="stat-label">Team ID</div></div></div>
   <div class="col-6 col-lg-3"><div class="stat"><h2>{{ team.members|length }}</h2><div class="stat-label">Registered members</div></div></div>
@@ -30,8 +34,8 @@
 {% if domain_results_published %}
 <section class="surface-card mb-4">
   <h3>{{ team.domain.name if team.domain else 'Domain' }} · Published ranking</h3>
-  <div class="table-responsive mt-3"><table class="table align-middle"><thead><tr><th>Rank</th><th>Team</th><th>Project</th><th>Total / 100</th></tr></thead><tbody>
-  {% for ranked_team, score in domain_rankings %}<tr class="{{ 'table-primary' if ranked_team.id == team.id else '' }}"><td>{{ loop.index }}</td><td>{{ ranked_team.team_code }}</td><td>{{ ranked_team.project_title or ranked_team.name }}</td><td>{% if final_leaderboard_published %}{{ '%.2f'|format(score) }}{% else %}Awaiting final leaderboard{% endif %}</td></tr>{% else %}<tr><td colspan="4">No eligible teams were available for ranking.</td></tr>{% endfor %}
+  <div class="table-responsive mt-3"><table class="table dashboard-table align-middle"><thead><tr><th>Rank</th><th>Team</th><th>Project</th><th>Total / 100</th></tr></thead><tbody>
+  {% for ranked_team, score in domain_rankings %}<tr class="{{ 'table-primary' if ranked_team.id == team.id else '' }}"><td data-label="Rank">{{ loop.index }}</td><td data-label="Team">{{ ranked_team.team_code }}</td><td data-label="Project">{{ ranked_team.project_title or ranked_team.name }}</td><td data-label="Total / 100">{% if final_leaderboard_published %}{{ '%.2f'|format(score) }}{% else %}Awaiting final leaderboard{% endif %}</td></tr>{% else %}<tr><td colspan="4">No eligible teams were available for ranking.</td></tr>{% endfor %}
   </tbody></table></div>
   {% if results %}<div class="info-chip mt-2">Your final leaderboard score: {{ '%.1f'|format(results.total) }} / 100</div>{% endif %}
 </section>

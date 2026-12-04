@@ -45,7 +45,25 @@
 </section>
 {% endif %}
 {% if ev and ev.finalized %}
-<div class="alert alert-info">Current approved admin score: <strong>{{ '%.1f'|format(ev.total) }} / 40</strong>. You can revise and approve it below.</div>
+<div class="alert alert-info d-flex flex-wrap justify-content-between align-items-center gap-2">
+  <span>Current approved admin score: <strong>{{ '%.1f'|format(ev.total) }} / 40</strong>. You can revise and approve it below.</span>
+  <form method="post" action="{{ url_for('main.reopen_admin_evaluation', team_id=team.id) }}" onsubmit="return confirm('Unapprove the 40-mark evaluation for {{ team.team_code }}? It will no longer count toward rankings until approved again.');">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button class="btn btn-sm btn-outline-warning" {% if nominations_published %}disabled{% endif %}>Unapprove 40 marks</button>
+  </form>
+  <form method="post" action="{{ url_for('main.delete_admin_evaluation', team_id=team.id) }}" onsubmit="return confirm('Delete this approved 40-mark admin evaluation for {{ team.team_code }}? This cannot be undone.');">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button class="btn btn-sm btn-outline-danger" {% if nominations_published %}disabled{% endif %}>Delete approved 40 marks</button>
+  </form>
+</div>
+{% elif ev %}
+<div class="alert alert-warning d-flex flex-wrap justify-content-between align-items-center gap-2">
+  <span>This admin evaluation is saved but not approved.</span>
+  <form method="post" action="{{ url_for('main.delete_admin_evaluation', team_id=team.id) }}" onsubmit="return confirm('Delete this 40-mark admin evaluation for {{ team.team_code }}? This cannot be undone.');">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button class="btn btn-sm btn-outline-danger" {% if nominations_published %}disabled{% endif %}>Delete admin 40 marks</button>
+  </form>
+</div>
 {% endif %}
 <form method="post" class="panel">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

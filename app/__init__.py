@@ -16,6 +16,7 @@ def create_app(test_config=None):
     os.makedirs(os.path.join(app.config["UPLOAD_FOLDER"], "chat-files"), exist_ok=True)
     os.makedirs(os.path.join(app.config["UPLOAD_FOLDER"], "task-files"), exist_ok=True)
     os.makedirs(os.path.join(app.config["UPLOAD_FOLDER"], "submissions"), exist_ok=True)
+    os.makedirs(os.path.join(app.config["UPLOAD_FOLDER"], "problem-statements"), exist_ok=True)
     db.init_app(app)
     login_manager.init_app(app)
     csrf.init_app(app)

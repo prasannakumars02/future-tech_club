@@ -14,13 +14,9 @@
     <a class="btn btn-primary" href="{{ url_for('main.admin_monitor') }}">Open team monitor <span aria-hidden="true">→</span></a>
   </div>
 </div>
-<style>
-  a.stat { color: inherit; transition: transform .16s ease, box-shadow .16s ease; }
-  a.stat:hover, a.stat:focus-visible { color: inherit; transform: translateY(-2px); box-shadow: 0 12px 28px #071a3733; }
-</style>
 <div class="row g-3">
   {% for label,value,section in [('Mentors',mentor_count,'mentors'),('Coordinators',coordinator_count,'coordinators'),('Teams',teams,'teams'),('Members',members,'members'),('Pending teams',pending,'pending-teams'),('Judge marks to approve',pending_judge_evaluations,'judge-pending'),('Judge evaluations & approval',evaluations,'judge-approved'),('Admin 40-mark entries',admin_evaluations,'admin-scores'),('Mentor proposals to review',pending_mentor_evaluations,'mentor-proposals'),('Project videos',videos,'videos'),('Winners',winners,'winners'),('100 marks Evaluation',teams,'scores')] %}
-  <div class="col-6 col-md-4 col-xl-2"><a class="stat h-100 d-block text-decoration-none" href="{{ url_for('main.admin_overview', section=section) }}"><h2>{{ value }}</h2><div class="stat-label">{{ label }}</div></a></div>
+  <div class="col-6 col-lg-4 col-xxl-2"><a class="stat stat-link h-100 d-block text-decoration-none" href="{{ url_for('main.admin_overview', section=section) }}"><h2>{{ value }}</h2><div class="stat-label">{{ label }}</div></a></div>
   {% endfor %}
 </div>
 <div class="row g-3 mt-1">
@@ -28,16 +24,16 @@
     <div class="section-heading"><div><h3>Team portfolio</h3><p>Registration, domain, members and video status at a glance.</p></div><span class="info-chip">{{ teams }} teams · {{ domains|length }} domains</span></div>
     <div class="surface-card p-0 overflow-hidden">
       <div class="table-responsive">
-        <table class="table table-hover mb-0">
+        <table class="table dashboard-table table-hover mb-0">
           <thead><tr><th>Team</th><th>Domain</th><th>Project</th><th>Members</th><th>Video</th><th>Status</th></tr></thead>
           <tbody>{% for team in all_teams %}
           <tr>
-            <td><a href="{{ url_for('main.team_details', team_id=team.id) }}"><strong>{{ team.team_code }}</strong></a><div class="small muted">{{ team.leader_name or team.name }}</div></td>
-            <td>{{ team.domain.code if team.domain else '—' }}</td>
-            <td>{{ team.project_title or 'Not submitted' }}</td>
-            <td>{{ team.members|length }}</td>
-            <td>{% if team.videos %}<a href="{{ url_for('main.view_project_video', video_id=team.videos[0].id) }}">Watch</a>{% else %}<span class="muted">—</span>{% endif %}</td>
-            <td><span class="badge rounded-pill text-bg-{{ 'success' if team.registration_status == 'Approved' else 'secondary' }}">{{ team.registration_status }}</span></td>
+            <td data-label="Team"><a href="{{ url_for('main.team_details', team_id=team.id) }}"><strong>{{ team.team_code }}</strong></a><div class="small muted">{{ team.leader_name or team.name }}</div></td>
+            <td data-label="Domain">{{ team.domain.code if team.domain else '—' }}</td>
+            <td data-label="Project">{{ team.project_title or 'Not submitted' }}</td>
+            <td data-label="Members">{{ team.members|length }}</td>
+            <td data-label="Video">{% if team.videos %}<a href="{{ url_for('main.view_project_video', video_id=team.videos[0].id) }}">Watch</a>{% else %}<span class="muted">—</span>{% endif %}</td>
+            <td data-label="Status"><span class="badge rounded-pill text-bg-{{ 'success' if team.registration_status == 'Approved' else 'secondary' }}">{{ team.registration_status }}</span></td>
           </tr>{% endfor %}</tbody>
         </table>
       </div>
@@ -76,41 +72,55 @@
   </div>
 </div>
 <div class="section-heading mt-4"><div><h3>Mentor 40-mark proposals</h3><p>Review and approve or adjust proposals before they become final admin scores.</p></div></div>
-<section class="surface-card p-0 overflow-hidden mb-4"><div class="table-responsive"><table class="table table-hover mb-0 align-middle">
+<section class="surface-card p-0 overflow-hidden mb-4"><div class="table-responsive"><table class="table dashboard-table table-hover mb-0 align-middle">
   <thead><tr><th>Team</th><th>Mentor</th><th>Proposed score</th><th>Submitted</th><th></th></tr></thead><tbody>
   {% for proposal in mentor_evaluations if proposal.status == 'Pending' %}<tr>
-    <td>{{ proposal.team.team_code }} · {{ proposal.team.project_title or proposal.team.name }}</td>
-    <td>{{ proposal.mentor.display_name or proposal.mentor.username }}</td>
-    <td>{{ '%.1f'|format(proposal.total) }} / 40</td>
-    <td>{{ proposal.submitted_at.strftime('%d %b %Y %H:%M') }}</td>
-    <td><a class="btn btn-sm btn-primary" href="{{ url_for('main.admin_evaluation', team_id=proposal.team_id, proposal_id=proposal.id) }}">Review / adjust</a></td>
+    <td data-label="Team">{{ proposal.team.team_code }} · {{ proposal.team.project_title or proposal.team.name }}</td>
+    <td data-label="Mentor">{{ proposal.mentor.display_name or proposal.mentor.username }}</td>
+    <td data-label="Proposed score">{{ '%.1f'|format(proposal.total) }} / 40</td>
+    <td data-label="Submitted">{{ proposal.submitted_at.strftime('%d %b %Y %H:%M') }}</td>
+    <td data-label="Review"><a class="btn btn-sm btn-primary" href="{{ url_for('main.admin_evaluation', team_id=proposal.team_id, proposal_id=proposal.id) }}">Review / adjust</a></td>
   </tr>{% else %}<tr><td colspan="5" class="muted text-center py-4">No mentor marks are waiting for approval. New submissions will appear here. <a href="{{ url_for('main.admin_overview', section='scores') }}">Open 100 marks Evaluation</a></td></tr>{% endfor %}
   </tbody></table></div></section>
 {% if nominations_published %}<div class="alert alert-warning mt-4">Nominations are already published. These pending marks cannot be approved without changing the frozen results; request a formal correction before proceeding.</div>{% endif %}
 <div class="section-heading mt-4"><div><h3>Judge marks awaiting approval</h3><p>Review submitted marks before they count toward team rankings. Returning a submission reopens it for the judge to correct.</p></div></div>
-<section class="surface-card p-0 overflow-hidden mb-4"><div class="table-responsive"><table class="table table-hover mb-0 align-middle">
+<section class="surface-card p-0 overflow-hidden mb-4"><div class="table-responsive"><table class="table dashboard-table table-hover mb-0 align-middle">
   <thead><tr><th>Team</th><th>Judge</th><th>Marks / 60</th><th>Criteria breakdown</th><th>Submitted</th><th>Review</th></tr></thead><tbody>
   {% for evaluation in judge_evaluations_pending_review %}<tr>
-    <td>{{ evaluation.team.team_code }} · {{ evaluation.team.project_title or evaluation.team.name }}</td>
-    <td>{{ evaluation.judge.display_name or evaluation.judge.username }}</td>
-    <td><strong>{{ '%.1f'|format(evaluation.total) }} / 60</strong></td>
-    <td class="small">{% for key,label,max in [('problem','Problem',8),('innovation','Innovation',10),('implementation','Implementation',12),('prototype','Prototype',15),('impact','Impact',5),('presentation','Presentation',5),('qa','Q&A',5)] %}{{ label }} {{ '%.1f'|format(evaluation|attr(key)) }}/{{ max }}{% if not loop.last %} · {% endif %}{% endfor %}</td>
-    <td>{{ evaluation.submitted_at.strftime('%d %b %Y %H:%M') }}</td>
-    <td class="text-nowrap">
+    <td data-label="Team">{{ evaluation.team.team_code }} · {{ evaluation.team.project_title or evaluation.team.name }}</td>
+    <td data-label="Judge">{{ evaluation.judge.display_name or evaluation.judge.username }}</td>
+    <td data-label="Marks / 60"><strong>{{ '%.1f'|format(evaluation.total) }} / 60</strong></td>
+    <td class="small" data-label="Criteria breakdown">{% for key,label,max in [('problem','Problem',8),('innovation','Innovation',10),('implementation','Implementation',12),('prototype','Prototype',15),('impact','Impact',5),('presentation','Presentation',5),('qa','Q&A',5)] %}{{ label }} {{ '%.1f'|format(evaluation|attr(key)) }}/{{ max }}{% if not loop.last %} · {% endif %}{% endfor %}</td>
+    <td data-label="Submitted">{{ evaluation.submitted_at.strftime('%d %b %Y %H:%M') }}</td>
+    <td class="text-nowrap" data-label="Review">
       <form method="post" action="{{ url_for('main.approve_judge_evaluation', evaluation_id=evaluation.id) }}" class="d-inline"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-sm btn-success" {% if nominations_published %}disabled{% endif %}>Approve marks</button></form>
       <form method="post" action="{{ url_for('main.return_judge_evaluation', evaluation_id=evaluation.id) }}" class="d-inline"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-sm btn-outline-warning" {% if nominations_published %}disabled{% endif %}>Return</button></form>
     </td>
   </tr>{% else %}<tr><td colspan="6" class="muted text-center py-4">No judge marks are waiting for approval. New submissions will appear here. <a href="{{ url_for('main.admin_overview', section='scores') }}">Open 100 marks Evaluation</a></td></tr>{% endfor %}
   </tbody></table></div></section>
 <div class="section-heading mt-4"><div><h3>Evaluation entry status</h3><p>Admin-approved judge progress and 40-mark entries for every team; team leaders and members cannot see these staff scores.</p></div></div>
-<section class="surface-card p-0 overflow-hidden mb-4"><div class="table-responsive"><table class="table table-hover mb-0 align-middle">
+<section class="surface-card p-0 overflow-hidden mb-4"><div class="table-responsive"><table class="table dashboard-table table-hover mb-0 align-middle">
   <thead><tr><th>Team</th><th>Domain</th><th>Judge evaluations</th><th>Admin score / 40</th><th>Mentor proposal</th><th>Action</th></tr></thead><tbody>
   {% for entry in evaluation_progress %}<tr>
-    <td><a href="{{ url_for('main.team_details', team_id=entry.team.id) }}">{{ entry.team.team_code }}</a></td><td>{{ entry.team.domain.code if entry.team.domain else 'Unassigned' }}</td>
-    <td>{% if entry.assigned_judges %}{{ entry.finalized_judges }} / {{ entry.assigned_judges }} approved{% if entry.submitted_judges > entry.finalized_judges %}<div class="small text-warning">{{ entry.submitted_judges - entry.finalized_judges }} awaiting admin approval</div>{% endif %}{% else %}No judges assigned{% endif %}</td>
-    <td>{% if entry.admin_score and entry.admin_score.finalized %}<strong>{{ '%.1f'|format(entry.admin_score.total) }} / 40</strong> · Final{% elif entry.admin_score %}{{ '%.1f'|format(entry.admin_score.total) }} / 40 · Reopened{% else %}Not entered{% endif %}</td>
-    <td>{% if entry.mentor_proposal %}{{ '%.1f'|format(entry.mentor_proposal.total) }} / 40 · {{ entry.mentor_proposal.status }}{% else %}Not submitted{% endif %}</td>
-    <td><a class="btn btn-sm btn-outline-primary" href="{{ url_for('main.admin_evaluation', team_id=entry.team.id) }}">Review / edit</a></td>
+    <td data-label="Team"><a href="{{ url_for('main.team_details', team_id=entry.team.id) }}">{{ entry.team.team_code }}</a></td><td data-label="Domain">{{ entry.team.domain.code if entry.team.domain else 'Unassigned' }}</td>
+    <td data-label="Judge evaluations">{% if entry.assigned_judges %}{{ entry.finalized_judges }} / {{ entry.assigned_judges }} approved{% if entry.submitted_judges > entry.finalized_judges %}<div class="small text-warning">{{ entry.submitted_judges - entry.finalized_judges }} awaiting admin approval</div>{% endif %}{% else %}No judges assigned{% endif %}</td>
+    <td data-label="Admin score / 40">{% if entry.admin_score and entry.admin_score.finalized %}<strong>{{ '%.1f'|format(entry.admin_score.total) }} / 40</strong> · Final{% elif entry.admin_score %}{{ '%.1f'|format(entry.admin_score.total) }} / 40 · Reopened{% else %}Not entered{% endif %}</td>
+    <td data-label="Mentor proposal">{% if entry.mentor_proposal %}{{ '%.1f'|format(entry.mentor_proposal.total) }} / 40 · {{ entry.mentor_proposal.status }}{% else %}Not submitted{% endif %}</td>
+    <td class="text-nowrap" data-label="Action">
+      <a class="btn btn-sm btn-outline-primary" href="{{ url_for('main.admin_evaluation', team_id=entry.team.id) }}">Review / edit</a>
+      {% if entry.admin_score %}
+      {% if entry.admin_score.finalized %}
+      <form method="post" action="{{ url_for('main.reopen_admin_evaluation', team_id=entry.team.id) }}" class="d-inline" onsubmit="return confirm('Unapprove the 40-mark evaluation for {{ entry.team.team_code }}? It will no longer count toward rankings until approved again.');">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button class="btn btn-sm btn-outline-warning" {% if nominations_published %}disabled{% endif %}>Unapprove 40 marks</button>
+      </form>
+      {% endif %}
+      <form method="post" action="{{ url_for('main.delete_admin_evaluation', team_id=entry.team.id) }}" class="d-inline" onsubmit="return confirm('Delete the admin 40-mark evaluation for {{ entry.team.team_code }}? This cannot be undone.');">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button class="btn btn-sm btn-outline-danger" {% if nominations_published %}disabled{% endif %}>Delete</button>
+      </form>
+      {% endif %}
+    </td>
   </tr>{% endfor %}
   </tbody></table></div></section>
 <div class="section-heading mt-4"><div><h3>Domain rankings & result announcements</h3><p>Eligible teams are ranked by final score. Empty or smaller domains do not block nomination generation.</p></div></div>
@@ -122,8 +132,8 @@
     <form method="post" action="{{ url_for('main.publish_domain_result', domain_id=domain.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-sm btn-primary" {% if domain_publications.get(domain.id) %}disabled{% endif %}>{{ 'Results announced' if domain_publications.get(domain.id) else 'Announce this domain result' }}</button></form>
     {% endif %}
   </div>
-  <div class="table-responsive mt-3"><table class="table table-sm align-middle mb-0"><thead><tr><th>Rank</th><th>Team</th><th>Project</th><th>Admin / 40</th><th>Total / 100</th><th>Nominations</th></tr></thead><tbody>
-  {% for team,score in rows %}{% set admin_score = admin_score_by_team.get(team.id) %}{% set nomination = team.nominations|first %}<tr><td>{{ loop.index }}</td><td>{{ team.team_code }}</td><td>{{ team.project_title or team.name }}</td><td>{{ '%.1f'|format(admin_score.total) if admin_score else '—' }}</td><td>{{ '%.2f'|format(score) }}</td><td>{% if nomination and nomination.published %}Nominated · {{ nomination.rank }}{% elif nomination %}Selected · rank {{ nomination.rank }} (draft){% else %}Not selected{% endif %}</td></tr>
+  <div class="table-responsive mt-3"><table class="table dashboard-table table-sm align-middle mb-0"><thead><tr><th>Rank</th><th>Team</th><th>Project</th><th>Admin / 40</th><th>Total / 100</th><th>Nominations</th></tr></thead><tbody>
+  {% for team,score in rows %}{% set admin_score = admin_score_by_team.get(team.id) %}{% set nomination = team.nominations|first %}<tr><td data-label="Rank">{{ loop.index }}</td><td data-label="Team">{{ team.team_code }}</td><td data-label="Project">{{ team.project_title or team.name }}</td><td data-label="Admin / 40">{{ '%.1f'|format(admin_score.total) if admin_score else '—' }}</td><td data-label="Total / 100">{{ '%.2f'|format(score) }}</td><td data-label="Nominations">{% if nomination and nomination.published %}Nominated · {{ nomination.rank }}{% elif nomination %}Selected · rank {{ nomination.rank }} (draft){% else %}Not selected{% endif %}</td></tr>
   {% else %}<tr><td colspan="6" class="muted">No approved team has all assigned judge evaluations and a finalized admin score yet.</td></tr>{% endfor %}
   </tbody></table></div>
 </section>

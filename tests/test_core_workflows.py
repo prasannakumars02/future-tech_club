@@ -41,6 +41,7 @@ from app.models import (
     ProjectVideo,
     SiteSetting,
     Team,
+    TeamProblemStatement,
     TeamSubmission,
     TeamChatMessage,
     TeamMember,
@@ -271,6 +272,131 @@ class CoreWorkflowTests(unittest.TestCase):
         self.assertIn(b"Coordinator Score Judge", approved_page.data)
         self.assertIn(b"51.0 / 60", approved_page.data)
         self.assertIn(b"7.0 / 8", approved_page.data)
+
+    def test_team_member_can_edit_shared_project_details_only(self):
+        with self.app.app_context():
+            team = Team.query.filter_by(team_code="FT_01").one()
+            team.name = "Original Team Name"
+            team.leader_name = "Original Team Leader"
+            member = User(
+                username="project_details_member",
+                role="team_member",
+                team_id=team.id,
+            )
+            member.set_password("MemberPassword123!")
+            db.session.add(member)
+            db.session.commit()
+            team_id = team.id
+
+        self.assertEqual(self.login(
+            "project_details_member", "MemberPassword123!"
+        ).status_code, 302)
+        page = self.client.get("/member")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b"Update shared project details", page.data)
+        response = self.client.post(
+            "/team/project-details",
+            data={
+                "project_title": "Member Project Title",
+                "abstract": "Shared project abstract",
+                "problem_statement": "Shared problem statement",
+                "objectives": "Shared objectives",
+                "technologies": "Python and Flask",
+                "name": "Unauthorized Team Rename",
+                "leader_name": "Unauthorized Leader Change",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        with self.app.app_context():
+            team = db.session.get(Team, team_id)
+            self.assertEqual(team.project_title, "Member Project Title")
+            self.assertIn("Shared project abstract", team.abstract)
+            self.assertIn("Shared problem statement", team.problem_statement)
+            self.assertIn("Shared objectives", team.objectives)
+            self.assertEqual(team.technologies, "Python and Flask")
+            self.assertEqual(team.name, "Original Team Name")
+            self.assertEqual(team.leader_name, "Original Team Leader")
+
+    def test_admin_can_delete_approved_admin_40_mark_evaluation(self):
+        with self.app.app_context():
+            team = Team.query.filter_by(team_code="FT_01").one()
+            evaluation = AdminEvaluation(
+                team_id=team.id,
+                development=10,
+                teamwork=9,
+                documentation=8,
+                discipline=6,
+                feasibility=6,
+                total=39,
+                finalized=True,
+            )
+            db.session.add(evaluation)
+            db.session.commit()
+            team_id = team.id
+
+        self.assertEqual(self.login("admin", "Admin@12345!").status_code, 302)
+        evaluation_page = self.client.get(
+            f"/admin/admin-evaluation/{team_id}"
+        )
+        self.assertEqual(evaluation_page.status_code, 200)
+        self.assertIn(b"Delete approved 40 marks", evaluation_page.data)
+        overview_page = self.client.get("/admin/overview/admin-scores")
+        self.assertIn(b"Delete", overview_page.data)
+
+        self.client.post("/logout")
+        self.assertEqual(self.login("FT_01", "ChangeMe123!").status_code, 302)
+        self.assertEqual(
+            self.client.post(
+                f"/admin/admin-evaluation/{team_id}/delete"
+            ).status_code,
+            403,
+        )
+
+        self.client.post("/logout")
+        self.assertEqual(self.login("admin", "Admin@12345!").status_code, 302)
+        response = self.client.post(
+            f"/admin/admin-evaluation/{team_id}/delete"
+        )
+        self.assertEqual(response.status_code, 302)
+        with self.app.app_context():
+            self.assertIsNone(
+                AdminEvaluation.query.filter_by(team_id=team_id).first()
+            )
+
+    def test_admin_can_unapprove_finalized_admin_40_mark_evaluation(self):
+        with self.app.app_context():
+            team = Team.query.filter_by(team_code="FT_01").one()
+            evaluation = AdminEvaluation(
+                team_id=team.id,
+                development=10,
+                teamwork=9,
+                documentation=8,
+                discipline=6,
+                feasibility=6,
+                total=39,
+                finalized=True,
+            )
+            db.session.add(evaluation)
+            db.session.commit()
+            team_id = team.id
+
+        self.assertEqual(self.login("admin", "Admin@12345!").status_code, 302)
+        evaluation_page = self.client.get(f"/admin/admin-evaluation/{team_id}")
+        self.assertEqual(evaluation_page.status_code, 200)
+        self.assertIn(b"Unapprove 40 marks", evaluation_page.data)
+        overview_page = self.client.get("/admin/overview/admin-scores")
+        self.assertIn(b"Unapprove 40 marks", overview_page.data)
+
+        response = self.client.post(
+            f"/admin/admin-evaluation/{team_id}/reopen"
+        )
+        self.assertEqual(response.status_code, 302)
+        with self.app.app_context():
+            evaluation = AdminEvaluation.query.filter_by(team_id=team_id).one()
+            self.assertFalse(evaluation.finalized)
+        overview_page = self.client.get("/admin/overview/admin-scores")
+        self.assertIn("Entered · not approved".encode(), overview_page.data)
+        self.assertNotIn(b"Unapprove 40 marks", overview_page.data)
 
     def test_team_tasks_and_group_or_direct_chat_are_team_scoped(self):
         with self.app.app_context():
@@ -2359,11 +2485,27 @@ class CoreWorkflowTests(unittest.TestCase):
                     total=6,
                     status="Pending",
                 ),
+                TeamProblemStatement(
+                    team_id=team.id,
+                    filename="backup-problem-statement.pdf",
+                    original_name="problem-statement.pdf",
+                    uploaded_by="Backup Admin",
+                    uploaded_by_role="admin",
+                ),
             ])
             db.session.commit()
         marker_path = os.path.join(self.upload_dir.name, "backup-export-marker.txt")
         with open(marker_path, "w", encoding="utf-8") as marker_file:
             marker_file.write("uploaded event file")
+        problem_statement_directory = os.path.join(
+            self.upload_dir.name, "problem-statements"
+        )
+        os.makedirs(problem_statement_directory, exist_ok=True)
+        problem_statement_path = os.path.join(
+            problem_statement_directory, "backup-problem-statement.pdf"
+        )
+        with open(problem_statement_path, "wb") as statement_file:
+            statement_file.write(b"%PDF-1.7\nbackup problem statement")
         try:
             anonymous_client = self.app.test_client()
             self.assertEqual(anonymous_client.get("/admin/data").status_code, 302)
@@ -2387,11 +2529,16 @@ class CoreWorkflowTests(unittest.TestCase):
                 )
                 self.assertIn("database/schema.sql", file_names)
                 self.assertIn("data/team.csv", file_names)
+                self.assertIn("data/team_problem_statement.csv", file_names)
                 self.assertIn("data/evaluation_question_marks.csv", file_names)
                 self.assertIn(
                     "data/approved_evaluation_100_marks.csv", file_names
                 )
                 self.assertIn("uploads/backup-export-marker.txt", file_names)
+                self.assertIn(
+                    "uploads/problem-statements/backup-problem-statement.pdf",
+                    file_names,
+                )
                 manifest = json.loads(backup.read("manifest.json"))
                 self.assertTrue(manifest["database_snapshot_included"])
                 self.assertEqual(
@@ -2481,6 +2628,8 @@ class CoreWorkflowTests(unittest.TestCase):
         finally:
             if os.path.exists(marker_path):
                 os.remove(marker_path)
+            if os.path.exists(problem_statement_path):
+                os.remove(problem_statement_path)
 
     def test_admin_team_details_show_project_files_and_evaluation_action(self):
         with self.app.app_context():
@@ -3059,6 +3208,269 @@ class CoreWorkflowTests(unittest.TestCase):
         self.assertIn(b"Email: Not configured", task_page.data)
         self.assertIn(b"SMS: Not configured", task_page.data)
         self.assertIn(b"Manage all accounts", admin_monitor.data)
+
+    def test_problem_statement_pdfs_are_shared_with_team_and_assigned_staff(self):
+        with self.app.app_context():
+            team = Team.query.filter_by(team_code="FT_01").one()
+            member_user = User(
+                username="problem_statement_member",
+                role="team_member",
+                display_name="Problem Statement Member",
+                team_id=team.id,
+            )
+            member_user.set_password("MemberPassword123!")
+            member = TeamMember(
+                team_id=team.id,
+                full_name="Problem Statement Member",
+                prn="PROBLEMSTATEMENT001",
+                user=member_user,
+            )
+            mentor = User(
+                username="problem_statement_mentor",
+                role="mentor",
+                display_name="Problem Statement Mentor",
+            )
+            mentor.set_password("MentorPassword123!")
+            coordinator = User(
+                username="problem_statement_coordinator",
+                role="coordinator",
+                display_name="Problem Statement Coordinator",
+            )
+            coordinator.set_password("CoordinatorPassword123!")
+            db.session.add_all([member, mentor, coordinator])
+            db.session.flush()
+            db.session.add_all([
+                MentorTeamAssignment(mentor_id=mentor.id, team_id=team.id),
+                CoordinatorTeamAssignment(
+                    coordinator_id=coordinator.id,
+                    team_id=team.id,
+                ),
+            ])
+            team_id = team.id
+            db.session.commit()
+
+        uploaders = (
+            ("FT_01", "ChangeMe123!", "team_leader"),
+            ("admin", "Admin@12345!", "admin"),
+            ("problem_statement_mentor", "MentorPassword123!", "mentor"),
+            (
+                "problem_statement_coordinator",
+                "CoordinatorPassword123!",
+                "coordinator",
+            ),
+        )
+        for username, password, role in uploaders:
+            uploader = self.app.test_client()
+            self.assertEqual(uploader.post("/login", data={
+                "username": username,
+                "password": password,
+                "role": role,
+            }).status_code, 302)
+            response = uploader.post(
+                f"/teams/{team_id}/problem-statements",
+                data={
+                    "file": (
+                        io.BytesIO(b"%PDF-1.7\nteam problem statement"),
+                        f"{role}-problem-statement.pdf",
+                    )
+                },
+                content_type="multipart/form-data",
+            )
+            self.assertEqual(response.status_code, 302)
+
+        with self.app.app_context():
+            statements = TeamProblemStatement.query.filter_by(
+                team_id=team_id
+            ).order_by(TeamProblemStatement.id).all()
+            self.assertEqual(len(statements), 4)
+            statement_ids = [statement.id for statement in statements]
+            self.assertEqual(
+                {statement.uploaded_by_role for statement in statements},
+                {"admin", "team_leader", "mentor", "coordinator"},
+            )
+
+        viewers = (
+            ("FT_01", "ChangeMe123!", "team_leader", "/team"),
+            (
+                "problem_statement_member",
+                "MemberPassword123!",
+                "team_member",
+                "/member",
+            ),
+            (
+                "problem_statement_mentor",
+                "MentorPassword123!",
+                "mentor",
+                "/role/Mentor",
+            ),
+            (
+                "problem_statement_coordinator",
+                "CoordinatorPassword123!",
+                "coordinator",
+                "/role/Coordinator",
+            ),
+        )
+        for username, password, role, dashboard in viewers:
+            viewer = self.app.test_client()
+            self.assertEqual(viewer.post("/login", data={
+                "username": username,
+                "password": password,
+                "role": role,
+            }).status_code, 302)
+            page = viewer.get(dashboard)
+            self.assertEqual(page.status_code, 200)
+            self.assertIn(b"Team problem statements", page.data)
+            if role == "team_leader":
+                self.assertNotIn(b"Upload a problem statement PDF", page.data)
+                self.assertIn(b"Delete PDF", page.data)
+            elif role in {"mentor", "coordinator"}:
+                self.assertIn(b"Replace PDF", page.data)
+            elif role == "team_member":
+                self.assertNotIn(b"Replace PDF", page.data)
+                self.assertNotIn(b"Delete PDF", page.data)
+            for statement_id in statement_ids:
+                download = viewer.get(
+                    f"/teams/problem-statements/{statement_id}"
+                )
+                self.assertEqual(download.status_code, 200)
+                self.assertTrue(download.data.startswith(b"%PDF-1.7"))
+                download.close()
+
+        member_client = self.app.test_client()
+        self.assertEqual(member_client.post("/login", data={
+            "username": "problem_statement_member",
+            "password": "MemberPassword123!",
+            "role": "team_member",
+        }).status_code, 302)
+        denied_upload = member_client.post(
+            f"/teams/{team_id}/problem-statements",
+            data={"file": (io.BytesIO(b"%PDF-1.7\n"), "member.pdf")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(denied_upload.status_code, 403)
+        self.assertEqual(
+            member_client.post(
+                f"/teams/problem-statements/{statement_ids[0]}/delete"
+            ).status_code,
+            403,
+        )
+
+        coordinator_client = self.app.test_client()
+        self.assertEqual(coordinator_client.post("/login", data={
+            "username": "problem_statement_coordinator",
+            "password": "CoordinatorPassword123!",
+            "role": "coordinator",
+        }).status_code, 302)
+        with self.app.app_context():
+            replaced_file = db.session.get(
+                TeamProblemStatement, statement_ids[0]
+            ).filename
+        replaced = coordinator_client.post(
+            f"/teams/{team_id}/problem-statements",
+            data={
+                "replace_statement_id": str(statement_ids[0]),
+                "file": (io.BytesIO(b"%PDF-1.7\nreplacement contents"),
+                         "coordinator-replacement.pdf"),
+            },
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(replaced.status_code, 302)
+        with self.app.app_context():
+            statement = db.session.get(TeamProblemStatement, statement_ids[0])
+            self.assertEqual(statement.original_name, "coordinator-replacement.pdf")
+            self.assertEqual(statement.uploaded_by_role, "coordinator")
+            replacement_file = statement.filename
+        statement_directory = os.path.join(
+            self.upload_dir.name, "problem-statements"
+        )
+        self.assertFalse(os.path.exists(
+            os.path.join(statement_directory, replaced_file)
+        ))
+        replacement_download = coordinator_client.get(
+            f"/teams/problem-statements/{statement_ids[0]}"
+        )
+        self.assertEqual(
+            replacement_download.data,
+            b"%PDF-1.7\nreplacement contents",
+        )
+        replacement_download.close()
+
+        leader_client = self.app.test_client()
+        self.assertEqual(leader_client.post("/login", data={
+            "username": "FT_01",
+            "password": "ChangeMe123!",
+            "role": "team_leader",
+        }).status_code, 302)
+        denied_replace = leader_client.post(
+            f"/teams/{team_id}/problem-statements",
+            data={
+                "replace_statement_id": str(statement_ids[0]),
+                "file": (io.BytesIO(b"%PDF-1.7\nleader replacement"),
+                         "leader-replacement.pdf"),
+            },
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(denied_replace.status_code, 403)
+        denied_additional_upload = leader_client.post(
+            f"/teams/{team_id}/problem-statements",
+            data={"file": (io.BytesIO(b"%PDF-1.7\n"), "additional.pdf")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(denied_additional_upload.status_code, 409)
+        deleted = leader_client.post(
+            f"/teams/problem-statements/{statement_ids[0]}/delete"
+        )
+        self.assertEqual(deleted.status_code, 302)
+        with self.app.app_context():
+            self.assertIsNone(
+                db.session.get(TeamProblemStatement, statement_ids[0])
+            )
+        self.assertFalse(os.path.exists(
+            os.path.join(statement_directory, replacement_file)
+        ))
+
+        other_team_viewer = self.app.test_client()
+        self.assertEqual(other_team_viewer.post("/login", data={
+            "username": "FT_02",
+            "password": "ChangeMe123!",
+            "role": "team_leader",
+        }).status_code, 302)
+        self.assertEqual(
+            other_team_viewer.get(
+                f"/teams/problem-statements/{statement_ids[1]}"
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            other_team_viewer.post(
+                f"/teams/{team_id}/problem-statements",
+                data={"file": (io.BytesIO(b"%PDF-1.7\n"), "other.pdf")},
+                content_type="multipart/form-data",
+            ).status_code,
+            404,
+        )
+
+        invalid_uploader = self.app.test_client()
+        self.assertEqual(invalid_uploader.post("/login", data={
+            "username": "admin",
+            "password": "Admin@12345!",
+            "role": "admin",
+        }).status_code, 302)
+        for filename, contents in (
+            ("not-a-pdf.txt", b"%PDF-1.7\n"),
+            ("invalid.pdf", b"not a PDF"),
+        ):
+            response = invalid_uploader.post(
+                f"/teams/{team_id}/problem-statements",
+                data={"file": (io.BytesIO(contents), filename)},
+                content_type="multipart/form-data",
+            )
+            self.assertEqual(response.status_code, 302)
+        with self.app.app_context():
+            self.assertEqual(
+                TeamProblemStatement.query.filter_by(team_id=team_id).count(),
+                3,
+            )
 
     def test_seeded_team_accounts_receive_separate_random_passwords_by_default(self):
         configured_password = self.app.config["TEAM_INITIAL_PASSWORD"]

@@ -53,7 +53,19 @@
           <details class="small"><summary>Question marks</summary>{% for key,label,max in [('development','Development',10),('teamwork','Teamwork',10),('documentation','Documentation',8),('discipline','Discipline',6),('feasibility','Feasibility',6)] %}<div>{{ label }}: {{ '%.1f'|format(row.admin_score|attr(key)) }} / {{ max }}</div>{% endfor %}</details>
         </td>
         <td><span class="badge text-bg-{{ 'success' if row.admin_score.finalized else 'warning' }}">{{ 'Approved' if row.admin_score.finalized else 'Entered · not approved' }}</span></td>
-        <td><a class="btn btn-sm btn-outline-primary" href="{{ url_for('main.admin_evaluation', team_id=team.id) }}">Edit admin 40</a></td>
+        <td class="text-nowrap">
+          <a class="btn btn-sm btn-outline-primary" href="{{ url_for('main.admin_evaluation', team_id=team.id) }}">Edit admin 40</a>
+          {% if row.admin_score.finalized %}
+          <form method="post" action="{{ url_for('main.reopen_admin_evaluation', team_id=team.id) }}" class="d-inline" onsubmit="return confirm('Unapprove the 40-mark evaluation for {{ team.team_code }}? It will no longer count toward rankings until approved again.');">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="btn btn-sm btn-outline-warning" {% if nominations_published %}disabled{% endif %}>Unapprove 40 marks</button>
+          </form>
+          {% endif %}
+          <form method="post" action="{{ url_for('main.delete_admin_evaluation', team_id=team.id) }}" class="d-inline" onsubmit="return confirm('Delete the admin 40-mark evaluation for {{ team.team_code }}? This cannot be undone.');">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="btn btn-sm btn-outline-danger" {% if nominations_published %}disabled{% endif %}>Delete</button>
+          </form>
+        </td>
       </tr>
     {% else %}<tr><td colspan="7" class="muted text-center py-4">No admin 40-mark entries yet.</td></tr>{% endfor %}</tbody>
   </table></div>
@@ -91,6 +103,18 @@
         <td>{% if row.total_score is not none %}<strong>{{ '%.1f'|format(row.total_score) }}</strong> / 100{% else %}<span class="muted">Incomplete</span>{% endif %}</td>
         <td class="text-nowrap">
           <a class="btn btn-sm btn-outline-primary" href="{{ url_for('main.admin_evaluation', team_id=team.id) }}">Edit admin 40</a>
+          {% if row.admin_score %}
+          {% if row.admin_score.finalized %}
+          <form method="post" action="{{ url_for('main.reopen_admin_evaluation', team_id=team.id) }}" class="d-inline" onsubmit="return confirm('Unapprove the 40-mark evaluation for {{ team.team_code }}? It will no longer count toward rankings until approved again.');">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="btn btn-sm btn-outline-warning" {% if nominations_published %}disabled{% endif %}>Unapprove 40 marks</button>
+          </form>
+          {% endif %}
+          <form method="post" action="{{ url_for('main.delete_admin_evaluation', team_id=team.id) }}" class="d-inline" onsubmit="return confirm('Delete the admin 40-mark evaluation for {{ team.team_code }}? This cannot be undone.');">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="btn btn-sm btn-outline-danger" {% if nominations_published %}disabled{% endif %}>Delete</button>
+          </form>
+          {% endif %}
           {% for proposal in row.mentor_proposals if proposal.status == 'Pending' %}
             <a class="btn btn-sm btn-outline-info mt-1" href="{{ url_for('main.admin_evaluation', team_id=team.id, proposal_id=proposal.id) }}">Review {{ proposal.mentor.username }} 40</a>
           {% endfor %}

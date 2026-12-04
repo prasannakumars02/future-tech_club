@@ -45,7 +45,7 @@ from werkzeug.utils import secure_filename
 from werkzeug.exceptions import HTTPException
 from .extensions import csrf, db
 from .onlyoffice import InvalidOnlyOfficeToken, decode_onlyoffice_token, encode_onlyoffice_token
-from .models import User, Team, TeamMember, Domain, Evaluation, AdminEvaluation, MentorEvaluation, TeamTask, WorkTask, WorkTaskAssignment, TaskDeadlineReminder, TeamChatMessage, AdminChatMessage, Nomination, ProjectVideo, TeamSubmission, Winner, DomainResultPublication, UserNotification, CertificateType, CertificateTemplate, Certificate, Announcement, AuditLog, JudgeAssignment, MentorTeamAssignment, CoordinatorDomainAssignment, CoordinatorTeamAssignment, LoginAttempt, SiteSetting, Attendance
+from .models import User, Team, TeamMember, Domain, Evaluation, AdminEvaluation, MentorEvaluation, TeamTask, WorkTask, WorkTaskAssignment, TaskDeadlineReminder, TeamChatMessage, AdminChatMessage, Nomination, ProjectVideo, TeamSubmission, TeamProblemStatement, Winner, DomainResultPublication, UserNotification, CertificateType, CertificateTemplate, Certificate, Announcement, AuditLog, JudgeAssignment, MentorTeamAssignment, CoordinatorDomainAssignment, CoordinatorTeamAssignment, LoginAttempt, SiteSetting, Attendance
 from .rich_text import sanitize_rich_text
 
 main = Blueprint("main", __name__)
@@ -58,6 +58,7 @@ CHAT_EDIT_WINDOW = timedelta(minutes=5)
 CHAT_FILE_MAX_BYTES = 25 * 1024 * 1024
 TASK_FILE_MAX_BYTES = 25 * 1024 * 1024
 TEAM_SUBMISSION_MAX_BYTES = 25 * 1024 * 1024
+TEAM_PROBLEM_STATEMENT_MAX_BYTES = 25 * 1024 * 1024
 TEAM_SUBMISSION_EXTENSIONS = {
     "ppt": {".ppt", ".pptx"},
     "documentation": {".pdf", ".doc", ".docx"},
@@ -3819,6 +3820,10 @@ def delete_team(team_id):
         submission.filename
         for submission in TeamSubmission.query.filter_by(team_id=team.id).all()
     ]
+    problem_statement_filenames = [
+        statement.filename
+        for statement in TeamProblemStatement.query.filter_by(team_id=team.id).all()
+    ]
     member_records = TeamMember.query.filter_by(team_id=team.id).all()
     user_ids = {
         user.id
@@ -3846,6 +3851,7 @@ def delete_team(team_id):
     CoordinatorTeamAssignment.query.filter_by(team_id=team.id).delete()
     ProjectVideo.query.filter_by(team_id=team.id).delete()
     TeamSubmission.query.filter_by(team_id=team.id).delete()
+    TeamProblemStatement.query.filter_by(team_id=team.id).delete()
     Nomination.query.filter_by(team_id=team.id).delete()
     team_code = team.team_code
     db.session.delete(team)
@@ -3862,6 +3868,14 @@ def delete_team(team_id):
     for filename in submission_filenames:
         if os.path.basename(filename) == filename:
             path = os.path.join(submission_directory, filename)
+            if os.path.isfile(path):
+                os.remove(path)
+    problem_statement_directory = os.path.join(
+        current_app.config["UPLOAD_FOLDER"], "problem-statements"
+    )
+    for filename in problem_statement_filenames:
+        if os.path.basename(filename) == filename:
+            path = os.path.join(problem_statement_directory, filename)
             if os.path.isfile(path):
                 os.remove(path)
     flash(f"Team {team_code} and its team accounts were deleted.", "success")
@@ -4237,6 +4251,30 @@ def team_update():
     return redirect(url_for("main.team_dashboard"))
 
 
+@main.route("/team/project-details", methods=["POST"])
+@roles_required("team_member")
+def update_member_project_details():
+    team = db.session.get(Team, current_user.team_id)
+    if not team:
+        abort(403)
+    if published_results():
+        abort(409, description="Team project details are frozen after nominations are published.")
+
+    project_title = request.form.get("project_title", team.project_title or "").strip()
+    if len(project_title) > 200:
+        flash("Project title cannot exceed 200 characters.", "danger")
+        return redirect(url_for("main.member_dashboard"))
+
+    team.project_title = project_title
+    for field in ("abstract", "problem_statement", "objectives", "technologies"):
+        value = request.form.get(field, getattr(team, field) or "")
+        setattr(team, field, str(sanitize_rich_text(value)))
+    log("Updated team project details", team.team_code)
+    db.session.commit()
+    flash("Shared project details have been updated.", "success")
+    return redirect(url_for("main.member_dashboard"))
+
+
 @main.route("/team/members", methods=["POST"])
 @roles_required("team_leader")
 def register_team_member():
@@ -4424,12 +4462,168 @@ def team_details(team_id):
         "team/details.html",
         team=team,
         is_staff=is_staff,
+        can_upload_problem_statements=current_user.role in {
+            "admin", "team_leader", "mentor", "coordinator"
+        },
+        can_replace_problem_statements=current_user.role in {
+            "admin", "mentor", "coordinator"
+        },
+        can_delete_problem_statements=current_user.role in {
+            "admin", "team_leader", "mentor", "coordinator"
+        },
         score_details=score_details,
         judge_evaluations=judge_evaluations,
         mentor_evaluations=mentor_evaluations,
         admin_score=AdminEvaluation.query.filter_by(
             team_id=team.id, finalized=True
         ).first(),
+    )
+
+
+@main.route("/teams/<int:team_id>/problem-statements", methods=["POST"])
+@roles_required("admin", "team_leader", "mentor", "coordinator")
+def upload_team_problem_statement(team_id):
+    team = db.session.get(Team, team_id)
+    if not team or not can_view_team(current_user, team):
+        abort(404)
+
+    replace_statement_id = request.form.get("replace_statement_id", "").strip()
+    statement = None
+    if replace_statement_id:
+        if current_user.role == "team_leader":
+            abort(403)
+        try:
+            replace_statement_id = int(replace_statement_id)
+        except ValueError:
+            abort(400, description="Invalid problem statement.")
+        statement = TeamProblemStatement.query.filter_by(
+            id=replace_statement_id, team_id=team.id
+        ).first_or_404()
+    elif (
+        current_user.role == "team_leader"
+        and TeamProblemStatement.query.filter_by(team_id=team.id).first()
+    ):
+        abort(409, description="Team leaders cannot replace an uploaded PDF.")
+
+    upload = request.files.get("file")
+    original_name = os.path.basename(
+        (upload.filename if upload else "").replace("\\", "/")
+    ).strip()
+    if not upload or not original_name:
+        flash("Choose a problem statement PDF to upload.", "danger")
+    elif os.path.splitext(original_name)[1].lower() != ".pdf":
+        flash("Problem statements must be uploaded as PDF files.", "danger")
+    else:
+        contents = upload.stream.read(TEAM_PROBLEM_STATEMENT_MAX_BYTES + 1)
+        if len(contents) > TEAM_PROBLEM_STATEMENT_MAX_BYTES:
+            flash("Problem statement PDFs cannot exceed 25 MB.", "danger")
+        elif not contents:
+            flash("The selected PDF is empty.", "danger")
+        elif b"%PDF-" not in contents[:1024]:
+            flash("The selected file is not a valid PDF.", "danger")
+        else:
+            original_name = "".join(
+                character for character in original_name if character.isprintable()
+            )[:255]
+            if not original_name:
+                flash("Choose a PDF with a valid file name.", "danger")
+            else:
+                filename = f"{uuid.uuid4().hex}.pdf"
+                statement_directory = os.path.join(
+                    current_app.config["UPLOAD_FOLDER"], "problem-statements"
+                )
+                os.makedirs(statement_directory, exist_ok=True)
+                with open(os.path.join(statement_directory, filename), "wb") as file_stream:
+                    file_stream.write(contents)
+                previous_filename = None
+                if statement:
+                    previous_filename = statement.filename
+                    statement.filename = filename
+                    statement.original_name = original_name
+                    statement.uploaded_by = (
+                        current_user.display_name or current_user.username
+                    )[:150]
+                    statement.uploaded_by_role = current_user.role
+                    statement.uploaded_at = datetime.utcnow()
+                    action = "Replaced"
+                else:
+                    statement = TeamProblemStatement(
+                        team_id=team.id,
+                        filename=filename,
+                        original_name=original_name,
+                        uploaded_by=(
+                            current_user.display_name or current_user.username
+                        )[:150],
+                        uploaded_by_role=current_user.role,
+                    )
+                    db.session.add(statement)
+                    action = "Uploaded"
+                log(
+                    f"{action} team problem statement",
+                    f"{team.team_code}: {original_name}",
+                )
+                db.session.commit()
+                if previous_filename and os.path.basename(previous_filename) == previous_filename:
+                    previous_path = os.path.join(statement_directory, previous_filename)
+                    if os.path.isfile(previous_path):
+                        os.remove(previous_path)
+                flash(
+                    f"Problem statement PDF {action.lower()} for the team.",
+                    "success",
+                )
+
+    if current_user.role == "team_leader":
+        return redirect(url_for("main.team_dashboard"))
+    return redirect(url_for("main.team_details", team_id=team.id))
+
+
+@main.route(
+    "/teams/problem-statements/<int:statement_id>/delete", methods=["POST"]
+)
+@roles_required("admin", "team_leader", "mentor", "coordinator")
+def delete_team_problem_statement(statement_id):
+    statement = db.get_or_404(TeamProblemStatement, statement_id)
+    team = db.get_or_404(Team, statement.team_id)
+    if not can_view_team(current_user, team):
+        abort(404)
+
+    filename = statement.filename
+    original_name = statement.original_name
+    db.session.delete(statement)
+    log(
+        "Deleted team problem statement",
+        f"{team.team_code}: {original_name}",
+    )
+    db.session.commit()
+
+    if os.path.basename(filename) == filename:
+        path = os.path.join(
+            current_app.config["UPLOAD_FOLDER"],
+            "problem-statements",
+            filename,
+        )
+        if os.path.isfile(path):
+            os.remove(path)
+    flash("Problem statement PDF deleted.", "success")
+    if current_user.role == "team_leader":
+        return redirect(url_for("main.team_dashboard"))
+    return redirect(url_for("main.team_details", team_id=team.id))
+
+
+@main.route("/teams/problem-statements/<int:statement_id>")
+@login_required
+def download_team_problem_statement(statement_id):
+    statement = db.get_or_404(TeamProblemStatement, statement_id)
+    team = db.get_or_404(Team, statement.team_id)
+    if not can_view_team(current_user, team):
+        abort(403)
+    return send_from_directory(
+        os.path.join(current_app.config["UPLOAD_FOLDER"], "problem-statements"),
+        statement.filename,
+        as_attachment=True,
+        download_name=secure_filename(statement.original_name)
+        or "problem-statement.pdf",
+        mimetype="application/pdf",
     )
 
 
@@ -6000,6 +6194,7 @@ def admin_evaluation(team_id):
         proposals=proposals,
         selected_proposal=selected_proposal,
         form_ev=selected_proposal or ev,
+        nominations_published=published_results(),
     )
 
 
@@ -6016,6 +6211,26 @@ def reopen_admin_evaluation(team_id):
         db.session.commit()
         flash("Evaluation reopened. Rankings will exclude it until it is finalized again.", "warning")
     return redirect(url_for("main.admin_evaluation", team_id=team.id))
+
+
+@main.route("/admin/admin-evaluation/<int:team_id>/delete", methods=["POST"])
+@roles_required("admin")
+def delete_admin_evaluation(team_id):
+    team = db.get_or_404(Team, team_id)
+    if published_results():
+        abort(409, description="Evaluations cannot be deleted after nominations are published.")
+    evaluation = AdminEvaluation.query.filter_by(team_id=team.id).first_or_404()
+    db.session.delete(evaluation)
+    log(
+        "Deleted admin evaluation",
+        f"{team.team_code}: {evaluation.total}/40",
+    )
+    db.session.commit()
+    flash(
+        f"Admin 40-mark evaluation for {team.team_code} deleted.",
+        "warning",
+    )
+    return redirect(url_for("main.admin_teams"))
 
 
 @main.route("/admin/judge-assignments", methods=["GET", "POST"])

@@ -308,6 +308,23 @@ class TeamSubmission(db.Model):
     team = db.relationship("Team", backref="submissions")
 
 
+class TeamProblemStatement(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    team_id = db.Column(db.Integer, db.ForeignKey("team.id"), nullable=False)
+    filename = db.Column(db.String(255), nullable=False)
+    original_name = db.Column(db.String(255), nullable=False)
+    uploaded_by = db.Column(db.String(150), nullable=False)
+    uploaded_by_role = db.Column(db.String(30), nullable=False)
+    uploaded_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    team = db.relationship(
+        "Team",
+        backref=db.backref(
+            "problem_statements",
+            order_by="TeamProblemStatement.uploaded_at.desc()",
+        ),
+    )
+
+
 class Winner(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     team_id = db.Column(db.Integer, db.ForeignKey("team.id"), nullable=False)

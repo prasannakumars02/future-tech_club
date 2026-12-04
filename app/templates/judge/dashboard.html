@@ -3,10 +3,10 @@
 {% block content %}
 <div class="dashboard-intro"><div><div class="dashboard-kicker">JUDGING WORKSPACE</div><h2>External Judge Dashboard</h2><p>Review assigned projects, track your progress, and inspect submitted marks.</p></div><a class="btn btn-outline-primary" href="{{ url_for('main.attendance') }}">Take attendance</a></div>
 <div class="row g-3 mb-4">
-  <div class="col-md-4"><div class="stat"><h2>{{ assignments|length }}</h2><div class="stat-label">Assigned projects</div></div></div>
-  <div class="col-md-4"><div class="stat"><h2>{{ pending_count }}</h2><div class="stat-label">Awaiting admin approval</div></div></div>
-  <div class="col-md-4"><div class="stat"><h2>{{ evaluated_count }}</h2><div class="stat-label">Approved</div></div></div>
-  <div class="col-md-4"><div class="stat"><h2>{{ remaining_count }}</h2><div class="stat-label">Remaining</div></div></div>
+  <div class="col-6 col-lg-3"><div class="stat"><h2>{{ assignments|length }}</h2><div class="stat-label">Assigned projects</div></div></div>
+  <div class="col-6 col-lg-3"><div class="stat"><h2>{{ pending_count }}</h2><div class="stat-label">Awaiting admin approval</div></div></div>
+  <div class="col-6 col-lg-3"><div class="stat"><h2>{{ evaluated_count }}</h2><div class="stat-label">Approved</div></div></div>
+  <div class="col-6 col-lg-3"><div class="stat"><h2>{{ remaining_count }}</h2><div class="stat-label">Remaining</div></div></div>
 </div>
 {% if certificates %}
 <section class="surface-card mb-4">
@@ -24,19 +24,19 @@
 {% endif %}
 <section class="surface-card">
   <h3>Assigned projects</h3>
-  <div class="table-responsive mt-3"><table class="table align-middle">
+  <div class="table-responsive mt-3"><table class="table dashboard-table align-middle">
     <thead><tr><th>Team</th><th>Technical domain</th><th>Project</th><th>Status</th><th>Marks / 60</th><th>Action</th></tr></thead>
     <tbody>
       {% for assignment in assignments %}
       {% set team = assignment.team %}
       {% set evaluation = evaluations.get(team.id) %}
       <tr>
-        <td><strong>{{ team.team_code }}</strong></td>
-        <td>{{ team.domain.name if team.domain else 'Unassigned' }}</td>
-        <td>{{ team.project_title or 'Project not submitted' }}</td>
-        <td><span class="badge text-bg-{{ 'success' if evaluation and evaluation.approved else 'warning' }}">{{ 'Approved' if evaluation and evaluation.approved else 'Awaiting admin approval' if evaluation and evaluation.finalized else 'Remaining' }}</span></td>
-        <td>{% if evaluation and evaluation.finalized %}<strong>{{ '%.1f'|format(evaluation.total) }} / 60</strong>{% else %}—{% endif %}</td>
-        <td>
+        <td data-label="Team"><strong>{{ team.team_code }}</strong></td>
+        <td data-label="Technical domain">{{ team.domain.name if team.domain else 'Unassigned' }}</td>
+        <td data-label="Project">{{ team.project_title or 'Project not submitted' }}</td>
+        <td data-label="Status"><span class="badge text-bg-{{ 'success' if evaluation and evaluation.approved else 'warning' }}">{{ 'Approved' if evaluation and evaluation.approved else 'Awaiting admin approval' if evaluation and evaluation.finalized else 'Remaining' }}</span></td>
+        <td data-label="Marks / 60">{% if evaluation and evaluation.finalized %}<strong>{{ '%.1f'|format(evaluation.total) }} / 60</strong>{% else %}—{% endif %}</td>
+        <td data-label="Action">
           {% if evaluation and evaluation.finalized %}
           <a class="btn btn-sm btn-outline-primary" href="{{ url_for('main.evaluate', team_id=team.id) }}">View marks</a>
           {% if not evaluation.approved and not nominations_published %}
