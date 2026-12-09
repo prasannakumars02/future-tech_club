@@ -2809,7 +2809,10 @@ class CoreWorkflowTests(unittest.TestCase):
         self.assertIn(b"Domain Details Project", public_page.data)
         self.assertIn(b"2 team member", public_page.data)
         self.assertIn(b"Registered team members", public_page.data)
-        self.assertIn(b"Leader:</strong> Domain Leader", public_page.data)
+        self.assertIn(
+            b'<dt class="col-sm-4">Leader</dt><dd class="col-sm-8">Domain Leader</dd>',
+            public_page.data,
+        )
         self.assertIn(b"Domain Member", public_page.data)
         self.assertIn(b"Public project abstract", public_page.data)
         self.assertIn(b"Public problem statement", public_page.data)
