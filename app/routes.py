@@ -3010,7 +3010,6 @@ def public_domain_details(domain_id):
         request.args.get("year_id", type=int),
         request.args.get("phase_id", type=int),
     )
-    is_admin = current_user.is_authenticated and current_user.role == "admin"
     domain_coordinators = CoordinatorDomainAssignment.query.filter_by(
         domain_id=domain.id
     ).all()
@@ -3113,42 +3112,36 @@ def public_domain_details(domain_id):
             "mentor_names": mentor_names,
             "coordinator_names": coordinator_names,
         }
-        if is_admin:
-            detail["phase_members"] = [
-                link.user for link in phase_participants
-                if link.role == "team_member"
-            ]
-            judge_assignments = JudgeAssignment.query.filter_by(
+        judge_assignments = JudgeAssignment.query.filter_by(
+            team_id=team.id
+        ).all()
+        detail.update(
+            mentor_assignments=mentor_assignments,
+            coordinator_assignments=coordinator_assignments,
+            domain_coordinator_users=domain_coordinator_users,
+            judge_assignments=judge_assignments,
+            judge_names=[
+                item.judge.display_name or item.judge.username
+                for item in judge_assignments
+            ],
+            evaluations=Evaluation.query.filter_by(
                 team_id=team.id
-            ).all()
-            detail.update(
-                mentor_assignments=mentor_assignments,
-                coordinator_assignments=coordinator_assignments,
-                domain_coordinator_users=domain_coordinator_users,
-                judge_assignments=judge_assignments,
-                judge_names=[
-                    item.judge.display_name or item.judge.username
-                    for item in judge_assignments
-                ],
-                evaluations=Evaluation.query.filter_by(
-                    team_id=team.id
-                ).order_by(Evaluation.submitted_at.desc()).all(),
-                admin_score=AdminEvaluation.query.filter_by(
-                    team_id=team.id
-                ).first(),
-                mentor_scores=MentorEvaluation.query.filter_by(
-                    team_id=team.id
-                ).order_by(MentorEvaluation.submitted_at.desc()).all(),
-                leader_account=User.query.filter_by(
-                    team_id=team.id, role="team_leader"
-                ).first(),
-            )
+            ).order_by(Evaluation.submitted_at.desc()).all(),
+            admin_score=AdminEvaluation.query.filter_by(
+                team_id=team.id
+            ).first(),
+            mentor_scores=MentorEvaluation.query.filter_by(
+                team_id=team.id
+            ).order_by(MentorEvaluation.submitted_at.desc()).all(),
+            leader_account=User.query.filter_by(
+                team_id=team.id, role="team_leader"
+            ).first(),
+        )
         team_details.append(detail)
     return render_template(
         "public/domain.html",
         domain=domain,
         team_details=team_details,
-        is_admin=is_admin,
         years=AcademicYear.query.order_by(AcademicYear.year.desc()).all(),
         selected_year=year,
         selected_phase=phase,
