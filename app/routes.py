@@ -3013,7 +3013,7 @@ def public_domain_details(domain_id):
     is_admin = current_user.is_authenticated and current_user.role == "admin"
     domain_coordinators = CoordinatorDomainAssignment.query.filter_by(
         domain_id=domain.id
-    ).all() if is_admin else []
+    ).all()
     assignments = (
         PhaseTeamAssignment.query.join(Team)
         .filter(
@@ -3031,32 +3031,92 @@ def public_domain_details(domain_id):
         member_count = PhaseUserAssignment.query.filter_by(
             phase_team_assignment_id=assignment.id, role="team_member"
         ).count()
+        phase_participants = PhaseUserAssignment.query.filter(
+            PhaseUserAssignment.phase_team_assignment_id == assignment.id,
+            PhaseUserAssignment.role.in_(
+                ("team_leader", "team_member", "mentor", "coordinator")
+            ),
+        ).all()
+
+        def phase_participant_name(participant):
+            user = participant.user
+            name = (user.display_name or "").strip()
+            if not name and participant.role == "team_leader":
+                name = (team.leader_name or "").strip()
+            if not name and participant.role == "team_member" and user.member_record:
+                name = (user.member_record.full_name or "").strip()
+            return name
+
+        leader_name = next(
+            (
+                phase_participant_name(item)
+                for item in phase_participants
+                if item.role == "team_leader"
+                and phase_participant_name(item)
+            ),
+            "",
+        ) or (team.leader_name or "").strip()
+        member_names = list(dict.fromkeys(
+            name for name in (
+                phase_participant_name(item)
+                for item in phase_participants
+                if item.role == "team_member"
+            ) if name
+        ))
+        mentor_assignments = MentorTeamAssignment.query.filter_by(
+            team_id=team.id
+        ).all()
+        coordinator_assignments = CoordinatorTeamAssignment.query.filter_by(
+            team_id=team.id
+        ).all()
+        assigned_coordinator_ids = {
+            item.coordinator_id for item in coordinator_assignments
+        }
+        domain_coordinator_users = [
+            item.coordinator
+            for item in domain_coordinators
+            if item.coordinator_id not in assigned_coordinator_ids
+        ]
+        mentor_names = list(dict.fromkeys(
+            name for name in (
+                [
+                    phase_participant_name(item)
+                    for item in phase_participants
+                    if item.role == "mentor"
+                ] + [
+                    (item.mentor.display_name or "").strip()
+                    for item in mentor_assignments
+                ]
+            ) if name
+        ))
+        coordinator_names = list(dict.fromkeys(
+            name for name in (
+                [
+                    phase_participant_name(item)
+                    for item in phase_participants
+                    if item.role == "coordinator"
+                ] + [
+                    (item.coordinator.display_name or "").strip()
+                    for item in coordinator_assignments
+                ] + [
+                    (user.display_name or "").strip()
+                    for user in domain_coordinator_users
+                ]
+            ) if name
+        ))
         detail = {
             "team": team,
             "project": assignment,
             "member_count": member_count,
+            "leader_name": leader_name,
+            "member_names": member_names,
+            "mentor_names": mentor_names,
+            "coordinator_names": coordinator_names,
         }
         if is_admin:
             detail["phase_members"] = [
-                link.user
-                for link in PhaseUserAssignment.query.filter_by(
-                    phase_team_assignment_id=assignment.id,
-                    role="team_member",
-                ).all()
-            ]
-            mentor_assignments = MentorTeamAssignment.query.filter_by(
-                team_id=team.id
-            ).all()
-            coordinator_assignments = CoordinatorTeamAssignment.query.filter_by(
-                team_id=team.id
-            ).all()
-            assigned_coordinator_ids = {
-                item.coordinator_id for item in coordinator_assignments
-            }
-            domain_coordinator_users = [
-                item.coordinator
-                for item in domain_coordinators
-                if item.coordinator_id not in assigned_coordinator_ids
+                link.user for link in phase_participants
+                if link.role == "team_member"
             ]
             judge_assignments = JudgeAssignment.query.filter_by(
                 team_id=team.id
@@ -3066,17 +3126,6 @@ def public_domain_details(domain_id):
                 coordinator_assignments=coordinator_assignments,
                 domain_coordinator_users=domain_coordinator_users,
                 judge_assignments=judge_assignments,
-                mentor_names=[
-                    item.mentor.display_name or item.mentor.username
-                    for item in mentor_assignments
-                ],
-                coordinator_names=[
-                    item.coordinator.display_name or item.coordinator.username
-                    for item in coordinator_assignments
-                ] + [
-                    user.display_name or user.username
-                    for user in domain_coordinator_users
-                ],
                 judge_names=[
                     item.judge.display_name or item.judge.username
                     for item in judge_assignments

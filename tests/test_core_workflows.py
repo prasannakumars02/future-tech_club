@@ -2680,7 +2680,7 @@ class CoreWorkflowTests(unittest.TestCase):
                 overview_response.data,
             )
 
-    def test_domain_cards_open_rosters_and_admin_only_details(self):
+    def test_domain_cards_show_public_rosters_and_admin_only_details(self):
         with self.app.app_context():
             domain = Domain.query.order_by(Domain.id).first()
             team = Team.query.filter_by(team_code="FT_01").one()
@@ -2806,12 +2806,25 @@ class CoreWorkflowTests(unittest.TestCase):
         self.assertEqual(public_page.status_code, 200)
         self.assertIn(b"Domain Details Project", public_page.data)
         self.assertIn(b"2 team member", public_page.data)
-        self.assertNotIn(b"Domain Leader", public_page.data)
-        self.assertNotIn(b"Domain Member", public_page.data)
+        self.assertIn(b"Registered team members", public_page.data)
+        self.assertIn(b"Leader:</strong> Domain Leader", public_page.data)
+        self.assertIn(b"Domain Member", public_page.data)
+        self.assertIn(b"Public project abstract", public_page.data)
+        self.assertIn(b"Public problem statement", public_page.data)
+        self.assertIn(b"Public project objectives", public_page.data)
+        self.assertIn(b"Python and Flask", public_page.data)
+        self.assertIn(b"Assigned Domain Mentor", public_page.data)
+        self.assertIn(b"Assigned Domain Coordinator", public_page.data)
         self.assertNotIn(b"PRIVATEPRN01", public_page.data)
+        self.assertNotIn(b"domain_member", public_page.data)
         self.assertNotIn(b"leader-private@example.test", public_page.data)
         self.assertNotIn(b"leader-private-phone", public_page.data)
-        self.assertNotIn(b"Assigned Domain Mentor", public_page.data)
+        self.assertNotIn(b"member-private@example.test", public_page.data)
+        self.assertNotIn(b"member-private-phone", public_page.data)
+        self.assertNotIn(b"coordinator-private@example.test", public_page.data)
+        self.assertNotIn(b"coordinator-private-phone", public_page.data)
+        self.assertNotIn(b"Assigned Domain Judge", public_page.data)
+        self.assertNotIn(b"Scores", public_page.data)
         self.assertNotIn(b"33.0 / 60", public_page.data)
 
         self.assertEqual(self.login("admin", "Admin@12345!").status_code, 302)
