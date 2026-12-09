@@ -2,7 +2,7 @@
   <div class="section-heading mt-0">
     <div>
       <h3>Team problem statements</h3>
-      <p>PDFs uploaded here are shared with this team and its assigned staff.</p>
+      <p>PDFs uploaded here are shared with this team and its assigned staff. Maximum size: {{ '%g'|format(config['PROJECT_SHARED_MEDIA_MAX_BYTES'] / 1048576) }} MB per PDF.</p>
       {% if can_replace_problem_statements %}
       <p class="small muted mb-0">Admins, assigned mentors, and coordinators can replace or delete PDFs. Team leaders can delete PDFs but cannot replace them.</p>
       {% elif current_user.role == 'team_leader' %}
@@ -16,7 +16,7 @@
   <form method="post" enctype="multipart/form-data" action="{{ url_for('main.upload_team_problem_statement', team_id=team.id) }}" class="row align-items-end g-2 mb-3">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="col-md-8">
-      <label class="form-label small" for="problem-statement-{{ team.id }}">Upload a problem statement PDF (max 25 MB)</label>
+      <label class="form-label small" for="problem-statement-{{ team.id }}">Upload a problem statement PDF (max {{ '%g'|format(config['PROJECT_SHARED_MEDIA_MAX_BYTES'] / 1048576) }} MB)</label>
       <input class="form-control" id="problem-statement-{{ team.id }}" type="file" name="file" accept="application/pdf,.pdf" required>
     </div>
     <div class="col-md-4"><button class="btn btn-outline-primary w-100">Upload PDF</button></div>

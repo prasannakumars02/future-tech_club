@@ -22,6 +22,23 @@
   {% endfor %}
 </section>
 {% endif %}
+<section class="surface-card mb-4">
+  <div class="d-flex flex-wrap justify-content-between align-items-start gap-3"><div><h3>Year & phase evaluations</h3><p class="muted">Judge marks are saved separately for each year and phase.</p></div></div>
+  <form method="get" class="row align-items-end g-3 mb-3">
+    <div class="col-sm-5"><label class="form-label" for="judge-year">Academic year</label><select class="form-select" id="judge-year" name="year_id">{% for year in academic_years %}<option value="{{ year.id }}" {% if selected_year and year.id == selected_year.id %}selected{% endif %}>{{ year.year }}</option>{% endfor %}</select></div>
+    <div class="col-sm-5"><label class="form-label" for="judge-phase">Phase</label><select class="form-select" id="judge-phase" name="phase_id">{% if selected_year %}{% for phase in selected_year.phases %}<option value="{{ phase.id }}" {% if selected_phase and phase.id == selected_phase.id %}selected{% endif %}>{{ phase.name }}{% if phase.completed %} · Read-only{% endif %}</option>{% endfor %}{% endif %}</select></div>
+    <div class="col-sm-2"><button class="btn btn-primary w-100">Show</button></div>
+  </form>
+  <div class="table-responsive"><table class="table dashboard-table align-middle">
+    <thead><tr><th>Team</th><th>Project</th><th>Status</th><th>Marks / 60</th><th></th></tr></thead>
+    <tbody>{% for assignment in phase_assignments %}{% set evaluation = phase_evaluations.get(assignment.id) %}
+      <tr><td><strong>{{ assignment.team.team_code }}</strong></td><td>{{ assignment.project_title or 'Project not submitted' }}</td>
+        <td>{{ 'Approved' if evaluation and evaluation.approved else 'Awaiting admin approval' if evaluation and evaluation.finalized else 'Remaining' }}</td>
+        <td>{{ '%.1f'|format(evaluation.total) if evaluation and evaluation.finalized else '—' }}</td>
+        <td><a class="btn btn-sm btn-outline-primary" href="{{ url_for('main.phase_evaluation', assignment_id=assignment.id) }}">{{ 'View marks' if evaluation and evaluation.approved else 'Evaluate' }}</a></td></tr>
+    {% else %}<tr><td colspan="5" class="text-center muted py-4">No assigned teams have a workspace in this year and phase.</td></tr>{% endfor %}</tbody>
+  </table></div>
+</section>
 <section class="surface-card">
   <h3>Assigned projects</h3>
   <div class="table-responsive mt-3"><table class="table dashboard-table align-middle">

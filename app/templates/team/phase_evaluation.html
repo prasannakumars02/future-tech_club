@@ -1,0 +1,134 @@
+{% extends 'base.html' %}
+{% block title %}Phase evaluation · {{ assignment.team.team_code }}{% endblock %}
+{% block content %}
+<div class="dashboard-intro">
+  <div>
+    <div class="dashboard-kicker">{{ assignment.phase.academic_year.year }} · {{ assignment.phase.name }}</div>
+    <h2>{{ assignment.team.team_code }} · Evaluation</h2>
+    <p>Admin/mentor marks are out of 40; judge marks are out of 60.</p>
+  </div>
+  <a class="btn btn-outline-primary" href="{{ url_for('main.phase_projects', assignment_id=assignment.id, year_id=assignment.phase.academic_year_id, phase_id=assignment.phase_id) }}">Back to project</a>
+</div>
+
+{% if current_user.role in ['admin', 'mentor', 'coordinator', 'judge'] %}
+<section class="surface-card mb-4">
+  <h3>Approved evaluation</h3>
+  <div class="row g-3">
+    <div class="col-md-4"><div class="info-chip">Admin · 40: {{ score_details.admin_score.total if score_details.admin_score else 'Awaiting approval' }}</div></div>
+    <div class="col-md-4"><div class="info-chip">Approved judge average · 60: {{ '%.1f'|format(score_details.judges|map(attribute='total')|sum / score_details.judges|length) if score_details.judges else 'Awaiting approval' }}</div></div>
+    <div class="col-md-4"><div class="info-chip">Total · 100: {{ '%.1f'|format(score_details.total) if score_details.total is not none else 'Awaiting both approvals' }}</div></div>
+  </div>
+  {% if score_details.admin_score or score_details.judges %}
+  <div class="table-responsive mt-3"><table class="table dashboard-table align-middle">
+    <thead><tr><th>Mark detail</th><th>Question</th><th>Score</th></tr></thead><tbody>
+      {% if score_details.admin_score %}
+      {% for field, label in [('development','Development progress'),('teamwork','Teamwork'),('documentation','Documentation'),('discipline','Discipline'),('feasibility','Feasibility')] %}
+      <tr><td>Admin / 40</td><td>{{ label }}</td><td>{{ score_details.admin_score|attr(field) }}</td></tr>
+      {% endfor %}
+      {% endif %}
+      {% for evaluation in score_details.judges %}
+      {% for field, label in [('problem','Problem understanding'),('innovation','Innovation'),('implementation','Implementation'),('prototype','Prototype'),('impact','Impact'),('presentation','Presentation'),('qa','Q&A')] %}
+      <tr><td>Judge · {{ evaluation.judge.display_name or evaluation.judge.username }} / 60</td><td>{{ label }}</td><td>{{ evaluation|attr(field) }}</td></tr>
+      {% endfor %}
+      {% endfor %}
+    </tbody>
+  </table></div>
+  {% endif %}
+</section>
+{% else %}
+<section class="surface-card mb-4">
+  <h3>Approved team result</h3>
+  <div class="info-chip">Total · 100: {{ '%.1f'|format(score_details.total) if score_details.total is not none else 'Awaiting both approvals' }}</div>
+</section>
+{% endif %}
+
+{% if current_user.role == 'judge' %}
+<section class="surface-card mb-4">
+  <h3>Your judge marks · 60</h3>
+  {% if own_judge_evaluation and own_judge_evaluation.approved %}
+  <p class="text-success">Approved · {{ '%.1f'|format(own_judge_evaluation.total) }}/60</p>
+  {% elif own_judge_evaluation and own_judge_evaluation.finalized %}
+  <p class="text-warning">Submitted · waiting for admin approval ({{ '%.1f'|format(own_judge_evaluation.total) }}/60)</p>
+  {% endif %}
+  {% if not read_only and not (own_judge_evaluation and own_judge_evaluation.approved) %}
+  <form method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="submit-judge">
+    <div class="row g-3">
+      {% for field, label, maximum in [('problem','Problem understanding',8),('innovation','Innovation',10),('implementation','Implementation',12),('prototype','Prototype',15),('impact','Impact',5),('presentation','Presentation',5),('qa','Q&A',5)] %}
+      <div class="col-md-6 col-xl-4"><label class="form-label" for="judge-{{ field }}">{{ label }} / {{ maximum }}</label><input class="form-control" id="judge-{{ field }}" type="number" name="{{ field }}" min="0" max="{{ maximum }}" step="0.5" required value="{{ own_judge_evaluation|attr(field)|default(0) }}"></div>
+      {% endfor %}
+    </div>
+    <button class="btn btn-primary mt-3">Submit judge marks</button>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
+
+{% if current_user.role == 'mentor' %}
+<section class="surface-card mb-4">
+  <h3>Your mentor proposal · 40</h3>
+  {% if own_mentor_evaluation %}
+  <p class="text-{{ 'success' if own_mentor_evaluation.status == 'Approved' else 'warning' }}">{{ own_mentor_evaluation.status }} · {{ '%.1f'|format(own_mentor_evaluation.total) }}/40</p>
+  {% endif %}
+  {% if not read_only and not (admin_evaluation and admin_evaluation.finalized) %}
+  <form method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="submit-mentor">
+    <div class="row g-3">
+      {% for field, label, maximum in [('development','Development progress',10),('teamwork','Teamwork',10),('documentation','Documentation',8),('discipline','Discipline',6),('feasibility','Feasibility',6)] %}
+      <div class="col-md-6 col-xl-4"><label class="form-label" for="mentor-{{ field }}">{{ label }} / {{ maximum }}</label><input class="form-control" id="mentor-{{ field }}" type="number" name="{{ field }}" min="0" max="{{ maximum }}" step="0.5" required value="{{ own_mentor_evaluation|attr(field)|default(0) }}"></div>
+      {% endfor %}
+    </div>
+    <button class="btn btn-primary mt-3">Submit for admin approval</button>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
+
+{% if current_user.role == 'admin' %}
+<section class="surface-card mb-4">
+  <h3>Judge submissions</h3>
+  {% for evaluation in judge_evaluations %}
+  <div class="border rounded-3 p-3 mb-3">
+    <div class="d-flex justify-content-between flex-wrap gap-2"><strong>{{ evaluation.judge.display_name or evaluation.judge.username }}</strong><span>{{ 'Approved' if evaluation.approved else ('Submitted · awaiting review' if evaluation.finalized else 'Needs correction') }} · {{ '%.1f'|format(evaluation.total) }}/60</span></div>
+    {% if evaluation.finalized and not evaluation.approved and not read_only %}
+    <form method="post" class="d-flex gap-2 mt-3">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="evaluation_id" value="{{ evaluation.id }}">
+      <button class="btn btn-success" name="action" value="approve-judge">Approve judge marks</button>
+      <button class="btn btn-outline-warning" name="action" value="return-judge">Return for correction</button>
+    </form>
+    {% endif %}
+  </div>
+  {% else %}<p>No judge submissions yet.</p>{% endfor %}
+</section>
+
+<section class="surface-card mb-4">
+  <h3>Admin marks · 40</h3>
+  {% if not read_only %}
+  <form method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="save-admin">
+    <div class="row g-3">
+      {% for field, label, maximum in [('development','Development progress',10),('teamwork','Teamwork',10),('documentation','Documentation',8),('discipline','Discipline',6),('feasibility','Feasibility',6)] %}
+      <div class="col-md-6 col-xl-4"><label class="form-label" for="admin-{{ field }}">{{ label }} / {{ maximum }}</label><input class="form-control" id="admin-{{ field }}" type="number" name="{{ field }}" min="0" max="{{ maximum }}" step="0.5" required value="{{ admin_evaluation|attr(field)|default(0) }}"></div>
+      {% endfor %}
+    </div>
+    <label class="form-label mt-3" for="mentor-proposal">Review mentor proposal (optional)</label>
+    <select class="form-select" id="mentor-proposal" name="mentor_evaluation_id"><option value="">No mentor proposal</option>{% for proposal in mentor_evaluations if proposal.status == 'Pending' %}<option value="{{ proposal.id }}">{{ proposal.mentor.display_name or proposal.mentor.username }} · {{ '%.1f'|format(proposal.total) }}/40</option>{% endfor %}</select>
+    <button class="btn btn-primary mt-3">{{ 'Update approved admin marks' if admin_evaluation and admin_evaluation.finalized else 'Save and approve admin marks' }}</button>
+  </form>
+  {% else %}<p>Phase completed. Evaluation is read-only.</p>{% endif %}
+</section>
+{% endif %}
+
+{% if current_user.role in ['admin', 'coordinator'] %}
+<section class="surface-card">
+  <h3>Mentor proposals</h3>
+  {% for proposal in mentor_evaluations %}
+  <div class="border rounded-3 p-3 mb-2">
+    <strong>{{ proposal.mentor.display_name or proposal.mentor.username }}</strong>
+    <span class="info-chip">{{ proposal.status }} · {{ '%.1f'|format(proposal.total) }}/40</span>
+    <div class="muted small mt-1">Development {{ proposal.development }} · Teamwork {{ proposal.teamwork }} · Documentation {{ proposal.documentation }} · Discipline {{ proposal.discipline }} · Feasibility {{ proposal.feasibility }}</div>
+  </div>
+  {% else %}<p>No mentor proposals yet.</p>{% endfor %}
+</section>
+{% endif %}
+{% endblock %}

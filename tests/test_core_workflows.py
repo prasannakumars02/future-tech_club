@@ -21,6 +21,7 @@ from app.extensions import db
 from app.onlyoffice import decode_onlyoffice_token, encode_onlyoffice_token
 from app.routes import certificate_verification_url, merged_certificate_docx
 from app.models import (
+    AcademicYear,
     AdminEvaluation,
     AdminChatMessage,
     Announcement,
@@ -38,6 +39,14 @@ from app.models import (
     MentorTeamAssignment,
     MentorEvaluation,
     Nomination,
+    PhaseAdminEvaluation,
+    PhaseJudgeEvaluation,
+    PhaseMentorEvaluation,
+    PhaseProblemStatement,
+    PhaseProjectPhoto,
+    PhaseTeamAssignment,
+    PhaseUserAssignment,
+    ProjectPhase,
     ProjectVideo,
     SiteSetting,
     Team,
@@ -2634,6 +2643,7 @@ class CoreWorkflowTests(unittest.TestCase):
     def test_admin_team_details_show_project_files_and_evaluation_action(self):
         with self.app.app_context():
             team = Team.query.filter_by(team_code="FT_01").one()
+            team.registration_status = "Pending"
             team.project_title = "Team Details Project"
             team.abstract = "Project overview text"
             submission = TeamSubmission(
@@ -2662,6 +2672,13 @@ class CoreWorkflowTests(unittest.TestCase):
         self.assertIn(b"Team and project details", evaluation_response.data)
         self.assertIn(b"Team Presentation.pptx", evaluation_response.data)
         self.assertIn(b"Watch presentation video", evaluation_response.data)
+        for section in ("teams", "pending-teams"):
+            overview_response = self.client.get(f"/admin/overview/{section}")
+            self.assertEqual(overview_response.status_code, 200)
+            self.assertIn(
+                f'href="/teams/{team_id}/details"><strong>FT_01'.encode(),
+                overview_response.data,
+            )
 
     def test_domain_cards_open_rosters_and_admin_only_details(self):
         with self.app.app_context():
@@ -2671,13 +2688,30 @@ class CoreWorkflowTests(unittest.TestCase):
             team.project_title = "Domain Details Project"
             team.leader_name = "Domain Leader"
             team.email = "leader-private@example.test"
+            team.phone = "leader-private-phone"
             team.abstract = "Public project abstract"
+            phase_assignment = PhaseTeamAssignment.query.filter_by(
+                team_id=team.id
+            ).join(ProjectPhase).order_by(ProjectPhase.phase_number).first()
+            phase_assignment.project_title = "Domain Details Project"
+            phase_assignment.abstract = "Public project abstract"
+            phase_assignment.problem_statement = "Public problem statement"
+            phase_assignment.objectives = "Public project objectives"
+            phase_assignment.technologies = "Python and Flask"
             member = TeamMember(
                 team_id=team.id,
                 full_name="Domain Member",
                 prn="PRIVATEPRN01",
                 email="member-private@example.test",
+                phone="member-private-phone",
             )
+            member_user = User(
+                username="domain_member",
+                role="team_member",
+                display_name="Domain Member",
+                team_id=team.id,
+            )
+            member_user.set_password("MemberPassword123!")
             mentor = User(
                 username="domain_mentor",
                 role="mentor",
@@ -2688,16 +2722,50 @@ class CoreWorkflowTests(unittest.TestCase):
                 username="domain_coordinator",
                 role="coordinator",
                 display_name="Assigned Domain Coordinator",
+                email="coordinator-private@example.test",
+                phone="coordinator-private-phone",
             )
             coordinator.set_password("CoordinatorPassword123!")
+            leader = User.query.filter_by(
+                team_id=team.id,
+                role="team_leader",
+            ).one()
+            leader.display_name = "Domain Leader"
             judge = User(
                 username="domain_judge",
                 role="judge",
                 display_name="Assigned Domain Judge",
             )
             judge.set_password("JudgePassword123!")
-            db.session.add_all([member, mentor, coordinator, judge])
+            db.session.add_all([member, member_user, mentor, coordinator, judge])
             db.session.flush()
+            member.user = member_user
+            if not PhaseUserAssignment.query.filter_by(
+                phase_team_assignment_id=phase_assignment.id,
+                user_id=member_user.id,
+                role="team_member",
+            ).first():
+                db.session.add(PhaseUserAssignment(
+                    phase_team_assignment_id=phase_assignment.id,
+                    user_id=member_user.id,
+                    role="team_member",
+                ))
+            for participant, role in (
+                (leader, "team_leader"),
+                (leader, "team_member"),
+                (mentor, "mentor"),
+                (coordinator, "coordinator"),
+            ):
+                if not PhaseUserAssignment.query.filter_by(
+                    phase_team_assignment_id=phase_assignment.id,
+                    user_id=participant.id,
+                    role=role,
+                ).first():
+                    db.session.add(PhaseUserAssignment(
+                        phase_team_assignment_id=phase_assignment.id,
+                        user_id=participant.id,
+                        role=role,
+                    ))
             db.session.add_all([
                 MentorTeamAssignment(mentor_id=mentor.id, team_id=team.id),
                 CoordinatorDomainAssignment(
@@ -2712,9 +2780,24 @@ class CoreWorkflowTests(unittest.TestCase):
                     finalized=True,
                     approved=True,
                 ),
-                AdminEvaluation(team_id=team.id, total=36, finalized=True),
+                AdminEvaluation(team_id=team.id, total=36, finalized=False),
+                PhaseAdminEvaluation(
+                    phase_team_assignment_id=phase_assignment.id,
+                    total=36,
+                    finalized=True,
+                ),
+                PhaseJudgeEvaluation(
+                    phase_team_assignment_id=phase_assignment.id,
+                    judge_id=judge.id,
+                    total=33,
+                    finalized=True,
+                    approved=True,
+                ),
             ])
             domain_id = domain.id
+            public_assignment_id = phase_assignment.id
+            public_year_id = phase_assignment.phase.academic_year_id
+            public_phase_id = phase_assignment.phase_id
             db.session.commit()
 
         home_page = self.client.get("/")
@@ -2722,10 +2805,12 @@ class CoreWorkflowTests(unittest.TestCase):
         public_page = self.client.get(f"/domains/{domain_id}")
         self.assertEqual(public_page.status_code, 200)
         self.assertIn(b"Domain Details Project", public_page.data)
-        self.assertIn(b"Domain Leader", public_page.data)
-        self.assertIn(b"Domain Member", public_page.data)
+        self.assertIn(b"2 team member", public_page.data)
+        self.assertNotIn(b"Domain Leader", public_page.data)
+        self.assertNotIn(b"Domain Member", public_page.data)
         self.assertNotIn(b"PRIVATEPRN01", public_page.data)
         self.assertNotIn(b"leader-private@example.test", public_page.data)
+        self.assertNotIn(b"leader-private-phone", public_page.data)
         self.assertNotIn(b"Assigned Domain Mentor", public_page.data)
         self.assertNotIn(b"33.0 / 60", public_page.data)
 
@@ -2737,6 +2822,286 @@ class CoreWorkflowTests(unittest.TestCase):
         self.assertIn(b"Assigned Domain Coordinator", admin_page.data)
         self.assertIn(b"Assigned Domain Judge", admin_page.data)
         self.assertIn(b"33.0 / 60", admin_page.data)
+        self.assertIn(b"Admin:</strong> Waiting", admin_page.data)
+        self.assertNotIn(b"36.0 / 40", admin_page.data)
+
+        detail_page = self.app.test_client().get(
+            f"/projects/public/{public_assignment_id}"
+            f"?year_id={public_year_id}&phase_id={public_phase_id}"
+        )
+        self.assertEqual(detail_page.status_code, 200)
+        self.assertIn(b"Public project abstract", detail_page.data)
+        self.assertIn(b"Problem statement", detail_page.data)
+        self.assertIn(b"Abstract", detail_page.data)
+        self.assertIn(b"Problem statement (PS)", detail_page.data)
+        self.assertIn(b"Public project objectives", detail_page.data)
+        self.assertIn(b"Technologies used", detail_page.data)
+        self.assertIn(b"Python and Flask", detail_page.data)
+        self.assertIn(b"Domain Leader", detail_page.data)
+        self.assertIn(b"Team Leader", detail_page.data)
+        self.assertIn(b"Team Leader \xc2\xb7 Team Member", detail_page.data)
+        self.assertIn(b"Domain Member", detail_page.data)
+        self.assertIn(b"Team Member", detail_page.data)
+        self.assertIn(b"Assigned Domain Mentor", detail_page.data)
+        self.assertIn(b"Mentor", detail_page.data)
+        self.assertIn(b"Assigned Domain Coordinator", detail_page.data)
+        self.assertIn(b"Coordinator", detail_page.data)
+        self.assertIn(b"69.0 / 100", detail_page.data)
+        self.assertEqual(detail_page.data.count(b"Domain Leader"), 1)
+        participant_positions = [
+            detail_page.data.index(b"Domain Leader"),
+            detail_page.data.index(b"Domain Member"),
+            detail_page.data.index(b"Assigned Domain Coordinator"),
+            detail_page.data.index(b"Assigned Domain Mentor"),
+        ]
+        self.assertEqual(participant_positions, sorted(participant_positions))
+        self.assertNotIn(b"PRIVATEPRN01", detail_page.data)
+        self.assertNotIn(b"domain_member", detail_page.data)
+        self.assertNotIn(b"domain_mentor", detail_page.data)
+        self.assertNotIn(b"domain_coordinator", detail_page.data)
+        self.assertNotIn(b"member-private@example.test", detail_page.data)
+        self.assertNotIn(b"coordinator-private@example.test", detail_page.data)
+        self.assertNotIn(b"member-private-phone", detail_page.data)
+        self.assertNotIn(b"coordinator-private-phone", detail_page.data)
+        self.assertNotIn(b"33.0 / 60", detail_page.data)
+        self.assertNotIn(b"36.0 / 40", detail_page.data)
+
+    def test_public_project_detail_shows_empty_project_sections(self):
+        with self.app.app_context():
+            assignment = PhaseTeamAssignment.query.join(ProjectPhase).order_by(
+                ProjectPhase.phase_number
+            ).first()
+            assignment.abstract = ""
+            assignment.problem_statement = ""
+            assignment.objectives = ""
+            assignment.technologies = ""
+            assignment_id = assignment.id
+            year_id = assignment.phase.academic_year_id
+            phase_id = assignment.phase_id
+            db.session.commit()
+
+        response = self.app.test_client().get(
+            f"/projects/public/{assignment_id}?year_id={year_id}&phase_id={phase_id}"
+        )
+        self.assertEqual(response.status_code, 200)
+        for label in (
+            b"Abstract",
+            b"Problem statement (PS)",
+            b"Objectives",
+            b"Technologies used",
+        ):
+            self.assertIn(label, response.data)
+        self.assertEqual(response.data.count(b"Not provided yet."), 4)
+
+    def test_leader_prototype_photo_appears_in_public_and_assigned_dashboards(self):
+        with self.app.app_context():
+            team = Team.query.filter_by(team_code="FT_01").one()
+            team.domain_id = Domain.query.order_by(Domain.id).first().id
+            assignment = PhaseTeamAssignment.query.filter_by(
+                team_id=team.id
+            ).join(ProjectPhase).order_by(ProjectPhase.phase_number).first()
+            assignment.project_title = "Public photo project"
+            assignment.abstract = "Leader's public project update"
+            assignment.problem_statement = "Public problem statement"
+            leader = User.query.filter_by(
+                team_id=team.id,
+                role="team_leader",
+            ).one()
+            member = User(
+                username="photo_member",
+                role="team_member",
+                display_name="Private Photo Member",
+                team_id=team.id,
+            )
+            member.set_password("PhotoMemberPassword123!")
+            mentor = User(
+                username="photo_mentor",
+                role="mentor",
+                display_name="Photo Mentor",
+            )
+            mentor.set_password("PhotoMentorPassword123!")
+            coordinator = User(
+                username="photo_coordinator",
+                role="coordinator",
+                display_name="Photo Coordinator",
+            )
+            coordinator.set_password("PhotoCoordinatorPassword123!")
+            db.session.add_all([member, mentor, coordinator])
+            db.session.flush()
+            db.session.add_all([
+                PhaseUserAssignment(
+                    phase_team_assignment_id=assignment.id,
+                    user_id=member.id,
+                    role="team_member",
+                ),
+                PhaseUserAssignment(
+                    phase_team_assignment_id=assignment.id,
+                    user_id=mentor.id,
+                    role="mentor",
+                ),
+                PhaseUserAssignment(
+                    phase_team_assignment_id=assignment.id,
+                    user_id=coordinator.id,
+                    role="coordinator",
+                ),
+            ])
+            assignment_id = assignment.id
+            year_id = assignment.phase.academic_year_id
+            phase_id = assignment.phase_id
+            db.session.commit()
+
+        leader_client = self.app.test_client()
+        self.assertEqual(leader_client.post("/login", data={
+            "username": "FT_01",
+            "password": "ChangeMe123!",
+            "role": "team_leader",
+        }).status_code, 302)
+        oversized_photo = leader_client.post(
+            f"/projects/{assignment_id}/photos",
+            data={
+                "photo": (
+                    io.BytesIO(
+                        b"\x89PNG\r\n\x1a\n"
+                        + b"x" * self.app.config["PROJECT_SHARED_MEDIA_MAX_BYTES"]
+                    ),
+                    "oversized.png",
+                )
+            },
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(oversized_photo.status_code, 400)
+        image_buffer = io.BytesIO()
+        Image.new("RGB", (4, 4), color="blue").save(image_buffer, format="PNG")
+        image_buffer.seek(0)
+        upload_response = leader_client.post(
+            f"/projects/{assignment_id}/photos",
+            data={"photo": (image_buffer, "prototype.png")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(upload_response.status_code, 302)
+
+        with self.app.app_context():
+            photo = PhaseProjectPhoto.query.filter_by(
+                phase_team_assignment_id=assignment_id
+            ).one()
+            photo_id = photo.id
+
+        public_client = self.app.test_client()
+        public_gallery = public_client.get(
+            f"/projects/public?year_id={year_id}&phase_id={phase_id}"
+        )
+        self.assertEqual(public_gallery.status_code, 200)
+        self.assertIn(
+            f"/projects/public/{assignment_id}?year_id={year_id}&amp;phase_id={phase_id}".encode(),
+            public_gallery.data,
+        )
+        public_detail = public_client.get(
+            f"/projects/public/{assignment_id}"
+            f"?year_id={year_id}&phase_id={phase_id}"
+        )
+        self.assertEqual(public_detail.status_code, 200)
+        self.assertIn(b"Leader's public project update", public_detail.data)
+        self.assertIn(f"/project-photos/{photo_id}".encode(), public_detail.data)
+        self.assertIn(b"Private Photo Member", public_detail.data)
+
+        member_client = self.app.test_client()
+        dashboard_cases = [
+            (leader_client, "/team"),
+            (member_client, "/member"),
+            (self.app.test_client(), "/role/Mentor"),
+            (self.app.test_client(), "/role/Coordinator"),
+        ]
+        credentials = [
+            None,
+            ("photo_member", "PhotoMemberPassword123!", "team_member"),
+            ("photo_mentor", "PhotoMentorPassword123!", "mentor"),
+            ("photo_coordinator", "PhotoCoordinatorPassword123!", "coordinator"),
+        ]
+        for (client, path), account in zip(dashboard_cases, credentials):
+            if account:
+                username, password, role = account
+                self.assertEqual(client.post("/login", data={
+                    "username": username,
+                    "password": password,
+                    "role": role,
+                }).status_code, 302)
+            dashboard = client.get(path)
+            self.assertEqual(dashboard.status_code, 200)
+            self.assertIn(f"/project-photos/{photo_id}".encode(), dashboard.data)
+            if path in {"/team", "/member"}:
+                self.assertIn(b"Upload final prototype photo", dashboard.data)
+            else:
+                self.assertNotIn(b"Upload final prototype photo", dashboard.data)
+
+        admin_client = self.app.test_client()
+        self.assertEqual(admin_client.post("/login", data={
+            "username": "admin",
+            "password": "Admin@12345!",
+            "role": "admin",
+        }).status_code, 302)
+        admin_dashboard = admin_client.get("/admin")
+        self.assertEqual(admin_dashboard.status_code, 200)
+        self.assertIn(f"/project-photos/{photo_id}".encode(), admin_dashboard.data)
+
+        with self.app.app_context():
+            assignment = db.session.get(PhaseTeamAssignment, assignment_id)
+            assignment.phase.completed = True
+            db.session.commit()
+        for dashboard_client, dashboard_path in (
+            (leader_client, "/team"),
+            (member_client, "/member"),
+        ):
+            dashboard = dashboard_client.get(dashboard_path)
+            self.assertEqual(dashboard.status_code, 200)
+            self.assertNotIn(b"Upload final prototype photo", dashboard.data)
+
+    def test_phase_roster_checkbox_form_saves_four_members_and_staff_selections(self):
+        self.assertEqual(self.login("admin", "Admin@12345!").status_code, 302)
+        roster_page = self.client.get("/admin/project-cycles")
+        self.assertEqual(roster_page.status_code, 200)
+        self.assertIn(b'aria-label="Select team member accounts"', roster_page.data)
+        self.assertIn(b'aria-label="Select coordinator accounts"', roster_page.data)
+        self.assertIn(b'aria-label="Select mentor accounts"', roster_page.data)
+        self.assertIn(b'name="user_ids"', roster_page.data)
+
+        with self.app.app_context():
+            assignment = PhaseTeamAssignment.query.join(Team).filter(
+                Team.team_code == "FT_01"
+            ).first()
+            members = [
+                User(
+                    username=f"roster_member_{index}",
+                    role="team_member",
+                    team_id=assignment.team_id,
+                    active=True,
+                    display_name=f"Roster Member {index}",
+                )
+                for index in range(4)
+            ]
+            for member in members:
+                member.set_password("RosterMemberPassword123!")
+            db.session.add_all(members)
+            db.session.flush()
+            member_ids = [member.id for member in members]
+            assignment_id = assignment.id
+            db.session.commit()
+
+        response = self.client.post("/admin/project-cycles", data={
+            "action": "assign-users",
+            "phase_team_assignment_id": str(assignment_id),
+            "role": "team_member",
+            "user_ids": [str(user_id) for user_id in member_ids],
+        })
+        self.assertEqual(response.status_code, 302)
+        with self.app.app_context():
+            assigned_ids = {
+                link.user_id
+                for link in PhaseUserAssignment.query.filter_by(
+                    phase_team_assignment_id=assignment_id,
+                    role="team_member",
+                ).all()
+            }
+            self.assertEqual(assigned_ids, set(member_ids))
 
     def test_admin_creates_mentors_and_coordinators_with_one_or_two_selected_teams(self):
         self.assertEqual(self.login("admin", "Admin@12345!").status_code, 302)
@@ -3114,6 +3479,20 @@ class CoreWorkflowTests(unittest.TestCase):
                 content_type="multipart/form-data",
             )
             self.assertEqual(response.status_code, 302)
+        oversized_pdf = self.client.post(
+            "/team/submissions/documentation",
+            data={
+                "file": (
+                    io.BytesIO(
+                        b"%PDF-1.7\n"
+                        + b"x" * self.app.config["PROJECT_SHARED_MEDIA_MAX_BYTES"]
+                    ),
+                    "oversized.pdf",
+                )
+            },
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(oversized_pdf.status_code, 302)
 
         with self.app.app_context():
             submissions = TeamSubmission.query.join(Team).filter(
@@ -3259,6 +3638,31 @@ class CoreWorkflowTests(unittest.TestCase):
                 "coordinator",
             ),
         )
+        oversized_client = self.app.test_client()
+        self.assertEqual(oversized_client.post("/login", data={
+            "username": "FT_01",
+            "password": "ChangeMe123!",
+            "role": "team_leader",
+        }).status_code, 302)
+        oversized_pdf = oversized_client.post(
+            f"/teams/{team_id}/problem-statements",
+            data={
+                "file": (
+                    io.BytesIO(
+                        b"%PDF-1.7\n"
+                        + b"x" * self.app.config["PROJECT_SHARED_MEDIA_MAX_BYTES"]
+                    ),
+                    "oversized.pdf",
+                )
+            },
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(oversized_pdf.status_code, 302)
+        with self.app.app_context():
+            self.assertEqual(
+                TeamProblemStatement.query.filter_by(team_id=team_id).count(),
+                0,
+            )
         for username, password, role in uploaders:
             uploader = self.app.test_client()
             self.assertEqual(uploader.post("/login", data={
@@ -5921,6 +6325,390 @@ class CoreWorkflowTests(unittest.TestCase):
             user = User.query.filter_by(username="invalid_profile").one()
             self.assertEqual(user.display_name, "Original Name")
             self.assertEqual(user.email, "")
+
+    def test_phase_evaluations_are_separate_and_require_admin_approval(self):
+        with self.app.app_context():
+            team = Team.query.filter_by(team_code="FT_01").one()
+            first_assignment = PhaseTeamAssignment.query.filter_by(
+                team_id=team.id
+            ).join(ProjectPhase).order_by(ProjectPhase.phase_number).first()
+            judge = User(username="phase_judge", role="judge")
+            judge.set_password("PhaseJudgePassword123!")
+            mentor = User(username="phase_mentor", role="mentor")
+            mentor.set_password("PhaseMentorPassword123!")
+            coordinator = User(username="phase_coordinator", role="coordinator")
+            coordinator.set_password("PhaseCoordinatorPassword123!")
+            db.session.add_all([judge, mentor, coordinator])
+            db.session.flush()
+            db.session.add_all([
+                JudgeAssignment(judge_id=judge.id, team_id=team.id),
+                PhaseUserAssignment(
+                    phase_team_assignment_id=first_assignment.id,
+                    user_id=mentor.id,
+                    role="mentor",
+                ),
+                PhaseUserAssignment(
+                    phase_team_assignment_id=first_assignment.id,
+                    user_id=coordinator.id,
+                    role="coordinator",
+                ),
+            ])
+            db.session.commit()
+            assignment_id = first_assignment.id
+            judge_id = judge.id
+
+        judge_client = self.app.test_client()
+        self.assertEqual(judge_client.post("/login", data={
+            "username": "phase_judge",
+            "password": "PhaseJudgePassword123!",
+            "role": "judge",
+        }).status_code, 302)
+        judge_submission = judge_client.post(
+            f"/projects/{assignment_id}/evaluation",
+            data={
+                "action": "submit-judge",
+                "problem": "8",
+                "innovation": "10",
+                "implementation": "12",
+                "prototype": "15",
+                "impact": "5",
+                "presentation": "5",
+                "qa": "5",
+            },
+        )
+        self.assertEqual(judge_submission.status_code, 302)
+        with self.app.app_context():
+            submitted = PhaseJudgeEvaluation.query.filter_by(
+                phase_team_assignment_id=assignment_id,
+                judge_id=judge_id,
+            ).one()
+            self.assertEqual(submitted.total, 60)
+            self.assertFalse(submitted.approved)
+            evaluation_id = submitted.id
+
+        admin_client = self.app.test_client()
+        self.assertEqual(admin_client.post("/login", data={
+            "username": "admin",
+            "password": "Admin@12345!",
+            "role": "admin",
+        }).status_code, 302)
+        admin_dashboard = admin_client.get("/admin")
+        self.assertEqual(admin_dashboard.status_code, 200)
+        self.assertIn(b"Year & phase evaluation approvals", admin_dashboard.data)
+        self.assertIn(b'href="#phase-judge-approvals"', admin_dashboard.data)
+        self.assertIn(b"Awaiting approval", admin_dashboard.data)
+        self.assertIn(b"Review judge marks", admin_dashboard.data)
+        admin_response = admin_client.post(
+            f"/projects/{assignment_id}/evaluation",
+            data={
+                "action": "save-admin",
+                "development": "10",
+                "teamwork": "10",
+                "documentation": "8",
+                "discipline": "6",
+                "feasibility": "6",
+            },
+        )
+        self.assertEqual(admin_response.status_code, 302)
+        approval_response = admin_client.post(
+            f"/projects/{assignment_id}/evaluation",
+            data={
+                "action": "approve-judge",
+                "evaluation_id": str(evaluation_id),
+            },
+        )
+        self.assertEqual(approval_response.status_code, 302)
+        refreshed_admin_dashboard = admin_client.get("/admin")
+        self.assertEqual(refreshed_admin_dashboard.status_code, 200)
+        self.assertIn(b"Approved", refreshed_admin_dashboard.data)
+        self.assertIn(b"View evaluation", refreshed_admin_dashboard.data)
+        self.assertIn(b'Phase judge approvals</div>', refreshed_admin_dashboard.data)
+        self.assertIn(b'href="#phase-judge-approvals"', refreshed_admin_dashboard.data)
+
+        with self.app.app_context():
+            self.assertEqual(
+                PhaseAdminEvaluation.query.filter_by(
+                    phase_team_assignment_id=assignment_id
+                ).one().total,
+                40,
+            )
+            self.assertTrue(
+                PhaseJudgeEvaluation.query.filter_by(
+                    id=evaluation_id
+                ).one().approved
+            )
+            team = Team.query.filter_by(team_code="FT_01").one()
+            another_year = AcademicYear(year=2027, active=False)
+            db.session.add(another_year)
+            db.session.flush()
+            later_phase = ProjectPhase(
+                academic_year_id=another_year.id,
+                phase_number=1,
+                name="Phase 1",
+            )
+            db.session.add(later_phase)
+            db.session.flush()
+            later_assignment = PhaseTeamAssignment(
+                phase_id=later_phase.id,
+                team_id=team.id,
+            )
+            db.session.add(later_assignment)
+            db.session.commit()
+            self.assertIsNone(
+                PhaseAdminEvaluation.query.filter_by(
+                    phase_team_assignment_id=later_assignment.id
+                ).first()
+            )
+            self.assertIsNone(
+                PhaseJudgeEvaluation.query.filter_by(
+                    phase_team_assignment_id=later_assignment.id
+                ).first()
+            )
+
+        for username, password, role in (
+            ("phase_mentor", "PhaseMentorPassword123!", "mentor"),
+            ("phase_coordinator", "PhaseCoordinatorPassword123!", "coordinator"),
+        ):
+            staff_client = self.app.test_client()
+            self.assertEqual(staff_client.post("/login", data={
+                "username": username,
+                "password": password,
+                "role": role,
+            }).status_code, 302)
+            staff_evaluation = staff_client.get(
+                f"/projects/{assignment_id}/evaluation"
+            )
+            self.assertEqual(staff_evaluation.status_code, 200)
+            self.assertIn(b"Approved judge average", staff_evaluation.data)
+            self.assertIn(b"60.0", staff_evaluation.data)
+            self.assertIn(b"100.0", staff_evaluation.data)
+
+        self.assertEqual(admin_client.get(
+            f"/projects/{assignment_id}/evaluation"
+        ).status_code, 200)
+        leader_client = self.app.test_client()
+        self.assertEqual(leader_client.post("/login", data={
+            "username": "FT_01",
+            "password": "ChangeMe123!",
+            "role": "team_leader",
+        }).status_code, 302)
+        leader_page = leader_client.get(
+            f"/projects/{assignment_id}/evaluation"
+        )
+        self.assertEqual(leader_page.status_code, 200)
+        self.assertIn(b"100.0", leader_page.data)
+        self.assertNotIn(b"Admin / 40", leader_page.data)
+        self.assertNotIn(b"Judge \xc2\xb7", leader_page.data)
+        with self.app.app_context():
+            PhaseTeamAssignment.query.filter_by(id=assignment_id).one().phase.completed = True
+            db.session.commit()
+        locked_score = admin_client.post(
+            f"/projects/{assignment_id}/evaluation",
+            data={
+                "action": "save-admin",
+                "development": "10",
+                "teamwork": "10",
+                "documentation": "8",
+                "discipline": "6",
+                "feasibility": "6",
+            },
+        )
+        self.assertEqual(locked_score.status_code, 409)
+        locked_project = leader_client.post(
+            f"/projects/{assignment_id}/details",
+            data={"project_title": "Should not change"},
+        )
+        self.assertEqual(locked_project.status_code, 409)
+        backup_response = admin_client.get("/admin/data/backup")
+        self.assertEqual(backup_response.status_code, 200)
+        with zipfile.ZipFile(io.BytesIO(backup_response.data)) as backup:
+            question_rows = list(csv.DictReader(io.StringIO(
+                backup.read("data/evaluation_question_marks.csv").decode("utf-8-sig")
+            )))
+            judge_problem = next(
+                row for row in question_rows
+                if row["team_code"] == "FT_01"
+                and row["academic_year"] == "2026"
+                and row["evaluation_type"] == "judge"
+                and row["question"] == "Problem Identification & Relevance"
+            )
+            self.assertEqual(judge_problem["marks"], "8.0")
+            self.assertEqual(judge_problem["approval_status"], "Approved")
+            summary_rows = list(csv.DictReader(io.StringIO(
+                backup.read(
+                    "data/approved_evaluation_100_marks.csv"
+                ).decode("utf-8-sig")
+            )))
+            phase_result = next(
+                row for row in summary_rows
+                if row["team_code"] == "FT_01"
+                and row["academic_year"] == "2026"
+            )
+            self.assertEqual(phase_result["approved_total_out_of_100"], "100.0")
+
+    def test_phase_problem_statement_permissions_and_completion_lock(self):
+        with self.app.app_context():
+            assignment = PhaseTeamAssignment.query.join(Team).filter(
+                Team.team_code == "FT_01"
+            ).first()
+            assignment_id = assignment.id
+        leader_client = self.app.test_client()
+        self.assertEqual(leader_client.post("/login", data={
+            "username": "FT_01",
+            "password": "ChangeMe123!",
+            "role": "team_leader",
+        }).status_code, 302)
+
+        oversized_pdf = leader_client.post(
+            f"/projects/{assignment_id}/problem-statements",
+            data={
+                "file": (
+                    io.BytesIO(
+                        b"%PDF-1.7\n"
+                        + b"x" * self.app.config["PROJECT_SHARED_MEDIA_MAX_BYTES"]
+                    ),
+                    "oversized.pdf",
+                )
+            },
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(oversized_pdf.status_code, 400)
+        upload = leader_client.post(
+            f"/projects/{assignment_id}/problem-statements",
+            data={"file": (io.BytesIO(b"%PDF-1.7\nphase statement"), "problem.pdf")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(upload.status_code, 302)
+        with self.app.app_context():
+            statement = PhaseProblemStatement.query.filter_by(
+                phase_team_assignment_id=assignment_id
+            ).one()
+            statement_id = statement.id
+        second_upload = leader_client.post(
+            f"/projects/{assignment_id}/problem-statements",
+            data={"file": (io.BytesIO(b"%PDF-1.7\nreplacement"), "replace.pdf")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(second_upload.status_code, 409)
+        replacement = leader_client.post(
+            f"/projects/{assignment_id}/problem-statements",
+            data={
+                "replace_statement_id": str(statement_id),
+                "file": (io.BytesIO(b"%PDF-1.7\nreplacement"), "replace.pdf"),
+            },
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(replacement.status_code, 403)
+        download_response = leader_client.get(
+            f"/project-problem-statements/{statement_id}"
+        )
+        self.assertEqual(download_response.status_code, 200)
+        download_response.close()
+        with self.app.app_context():
+            PhaseTeamAssignment.query.filter_by(id=assignment_id).one().phase.completed = True
+            db.session.commit()
+        delete = leader_client.post(
+            f"/projects/{assignment_id}/problem-statements/{statement_id}/delete"
+        )
+        self.assertEqual(delete.status_code, 409)
+        read_only_page = leader_client.get(
+            f"/projects/{assignment_id}/evaluation"
+        )
+        self.assertEqual(read_only_page.status_code, 200)
+
+    def test_previous_phase_is_private_to_its_roster_and_read_only(self):
+        with self.app.app_context():
+            academic_year = AcademicYear.query.filter_by(active=True).one()
+            phase_one = ProjectPhase.query.filter_by(
+                academic_year_id=academic_year.id,
+                phase_number=1,
+            ).one()
+            phase_one.completed = True
+            phase_two = ProjectPhase(
+                academic_year_id=academic_year.id,
+                phase_number=2,
+                name="Phase 2",
+            )
+            db.session.add(phase_two)
+            ft01 = Team.query.filter_by(team_code="FT_01").one()
+            ft04 = Team.query.filter_by(team_code="FT_04").one()
+            phase_one_ft01 = PhaseTeamAssignment.query.filter_by(
+                phase_id=phase_one.id,
+                team_id=ft01.id,
+            ).one()
+            phase_one_ft01.project_title = "Historic FT01 project"
+            phase_one_ft01.abstract = "Historic FT01 project update"
+            phase_one_ft04 = PhaseTeamAssignment.query.filter_by(
+                phase_id=phase_one.id,
+                team_id=ft04.id,
+            ).one()
+            phase_one_ft04.project_title = "Unassigned FT04 project"
+            phase_two_ft04 = PhaseTeamAssignment(
+                phase=phase_two,
+                team_id=ft04.id,
+                project_title="Current FT04 project",
+            )
+            member = User(
+                username="phase_history_member",
+                role="team_member",
+                display_name="Private Member Name",
+                team_id=ft04.id,
+            )
+            member.set_password("HistoryPassword123!")
+            db.session.add_all([phase_two_ft04, member])
+            db.session.flush()
+            db.session.add_all([
+                PhaseUserAssignment(
+                    phase_team_assignment_id=phase_one_ft01.id,
+                    user_id=member.id,
+                    role="team_member",
+                ),
+                PhaseUserAssignment(
+                    phase_team_assignment_id=phase_two_ft04.id,
+                    user_id=member.id,
+                    role="team_member",
+                ),
+            ])
+            db.session.commit()
+            year_id = academic_year.id
+            phase_id = phase_one.id
+            historic_assignment_id = phase_one_ft01.id
+            unassigned_assignment_id = phase_one_ft04.id
+
+        member_client = self.app.test_client()
+        self.assertEqual(member_client.post("/login", data={
+            "username": "phase_history_member",
+            "password": "HistoryPassword123!",
+            "role": "team_member",
+        }).status_code, 302)
+        history_page = member_client.get(
+            f"/projects?year_id={year_id}&phase_id={phase_id}"
+            f"&assignment_id={historic_assignment_id}"
+        )
+        self.assertEqual(history_page.status_code, 200)
+        self.assertIn(b"Historic FT01 project", history_page.data)
+        self.assertNotIn(b"Unassigned FT04 project", history_page.data)
+        self.assertIn(b"Previous phase", history_page.data)
+        self.assertNotIn(b"Save this phase", history_page.data)
+
+        hidden_assignment = member_client.get(
+            f"/projects?assignment_id={unassigned_assignment_id}"
+        )
+        self.assertEqual(hidden_assignment.status_code, 404)
+        edit_attempt = member_client.post(
+            f"/projects/{historic_assignment_id}/details",
+            data={"project_title": "Edited historical project"},
+        )
+        self.assertEqual(edit_attempt.status_code, 409)
+
+        public_page = self.client.get(
+            f"/?year_id={year_id}&phase_id={phase_id}"
+        )
+        self.assertEqual(public_page.status_code, 200)
+        self.assertIn(b"Historic FT01 project update", public_page.data)
+        self.assertIn(b"Unassigned FT04 project", public_page.data)
+        self.assertNotIn(b"Private Member Name", public_page.data)
+        self.assertNotIn(b"Marks", public_page.data)
 
 
 if __name__ == "__main__":

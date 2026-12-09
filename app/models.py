@@ -43,6 +43,165 @@ class Domain(db.Model):
     name = db.Column(db.String(150), nullable=False)
 
 
+class AcademicYear(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    year = db.Column(db.Integer, unique=True, nullable=False)
+    active = db.Column(db.Boolean, nullable=False, default=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+
+
+class ProjectPhase(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    academic_year_id = db.Column(
+        db.Integer, db.ForeignKey("academic_year.id"), nullable=False
+    )
+    phase_number = db.Column(db.Integer, nullable=False)
+    name = db.Column(db.String(100), nullable=False)
+    completed = db.Column(db.Boolean, nullable=False, default=False)
+    academic_year = db.relationship(
+        "AcademicYear", backref=db.backref("phases", order_by="ProjectPhase.phase_number")
+    )
+    __table_args__ = (
+        UniqueConstraint("academic_year_id", "phase_number"),
+    )
+
+
+class PhaseTeamAssignment(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    phase_id = db.Column(db.Integer, db.ForeignKey("project_phase.id"), nullable=False)
+    team_id = db.Column(db.Integer, db.ForeignKey("team.id"), nullable=False)
+    project_title = db.Column(db.String(200), default="", nullable=False)
+    abstract = db.Column(db.Text, default="", nullable=False)
+    problem_statement = db.Column(db.Text, default="", nullable=False)
+    objectives = db.Column(db.Text, default="", nullable=False)
+    technologies = db.Column(db.Text, default="", nullable=False)
+    phase = db.relationship("ProjectPhase", backref="team_assignments")
+    team = db.relationship("Team", backref="phase_assignments")
+    __table_args__ = (UniqueConstraint("phase_id", "team_id"),)
+
+
+class PhaseUserAssignment(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    phase_team_assignment_id = db.Column(
+        db.Integer, db.ForeignKey("phase_team_assignment.id"), nullable=False
+    )
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False)
+    role = db.Column(db.String(20), nullable=False)
+    phase_team_assignment = db.relationship(
+        "PhaseTeamAssignment", backref="user_assignments"
+    )
+    user = db.relationship("User")
+    __table_args__ = (
+        UniqueConstraint("phase_team_assignment_id", "user_id", "role"),
+    )
+
+
+class PhaseProjectPhoto(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    phase_team_assignment_id = db.Column(
+        db.Integer, db.ForeignKey("phase_team_assignment.id"), nullable=False
+    )
+    filename = db.Column(db.String(255), nullable=False)
+    original_name = db.Column(db.String(255), nullable=False)
+    uploaded_by = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False)
+    uploaded_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    phase_team_assignment = db.relationship(
+        "PhaseTeamAssignment", backref="prototype_photos"
+    )
+    uploader = db.relationship("User")
+
+
+class PhaseProblemStatement(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    phase_team_assignment_id = db.Column(
+        db.Integer, db.ForeignKey("phase_team_assignment.id"), nullable=False
+    )
+    filename = db.Column(db.String(255), nullable=False)
+    original_name = db.Column(db.String(255), nullable=False)
+    uploaded_by = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=True)
+    storage_folder = db.Column(
+        db.String(50), nullable=False, default="phase-problem-statements"
+    )
+    uploaded_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    phase_team_assignment = db.relationship(
+        "PhaseTeamAssignment", backref="problem_statement_files"
+    )
+    uploader = db.relationship("User")
+
+
+class PhaseJudgeEvaluation(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    phase_team_assignment_id = db.Column(
+        db.Integer, db.ForeignKey("phase_team_assignment.id"), nullable=False
+    )
+    judge_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False)
+    problem = db.Column(db.Float, default=0, nullable=False)
+    innovation = db.Column(db.Float, default=0, nullable=False)
+    implementation = db.Column(db.Float, default=0, nullable=False)
+    prototype = db.Column(db.Float, default=0, nullable=False)
+    impact = db.Column(db.Float, default=0, nullable=False)
+    presentation = db.Column(db.Float, default=0, nullable=False)
+    qa = db.Column(db.Float, default=0, nullable=False)
+    total = db.Column(db.Float, default=0, nullable=False)
+    finalized = db.Column(db.Boolean, default=False, nullable=False)
+    approved = db.Column(db.Boolean, default=False, nullable=False)
+    approved_by = db.Column(db.Integer, db.ForeignKey("user.id"))
+    approved_at = db.Column(db.DateTime)
+    submitted_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    phase_team_assignment = db.relationship(
+        "PhaseTeamAssignment", backref="judge_evaluations"
+    )
+    judge = db.relationship("User", foreign_keys=[judge_id])
+    approver = db.relationship("User", foreign_keys=[approved_by])
+    __table_args__ = (
+        UniqueConstraint("phase_team_assignment_id", "judge_id"),
+    )
+
+
+class PhaseAdminEvaluation(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    phase_team_assignment_id = db.Column(
+        db.Integer, db.ForeignKey("phase_team_assignment.id"), nullable=False
+    )
+    development = db.Column(db.Float, default=0, nullable=False)
+    teamwork = db.Column(db.Float, default=0, nullable=False)
+    documentation = db.Column(db.Float, default=0, nullable=False)
+    discipline = db.Column(db.Float, default=0, nullable=False)
+    feasibility = db.Column(db.Float, default=0, nullable=False)
+    total = db.Column(db.Float, default=0, nullable=False)
+    finalized = db.Column(db.Boolean, default=False, nullable=False)
+    phase_team_assignment = db.relationship(
+        "PhaseTeamAssignment", backref=db.backref("admin_evaluation", uselist=False)
+    )
+    __table_args__ = (UniqueConstraint("phase_team_assignment_id"),)
+
+
+class PhaseMentorEvaluation(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    phase_team_assignment_id = db.Column(
+        db.Integer, db.ForeignKey("phase_team_assignment.id"), nullable=False
+    )
+    mentor_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False)
+    development = db.Column(db.Float, default=0, nullable=False)
+    teamwork = db.Column(db.Float, default=0, nullable=False)
+    documentation = db.Column(db.Float, default=0, nullable=False)
+    discipline = db.Column(db.Float, default=0, nullable=False)
+    feasibility = db.Column(db.Float, default=0, nullable=False)
+    total = db.Column(db.Float, default=0, nullable=False)
+    status = db.Column(db.String(20), default="Pending", nullable=False)
+    submitted_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    reviewed_at = db.Column(db.DateTime)
+    reviewed_by = db.Column(db.Integer, db.ForeignKey("user.id"))
+    phase_team_assignment = db.relationship(
+        "PhaseTeamAssignment", backref="mentor_evaluations"
+    )
+    mentor = db.relationship("User", foreign_keys=[mentor_id])
+    reviewer = db.relationship("User", foreign_keys=[reviewed_by])
+    __table_args__ = (
+        UniqueConstraint("phase_team_assignment_id", "mentor_id"),
+    )
+
+
 class JudgeAssignment(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     judge_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False)

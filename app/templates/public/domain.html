@@ -3,32 +3,49 @@
 {% block content %}
 <div class="dashboard-intro">
   <div>
-    <div class="dashboard-kicker">TECHNICAL DOMAIN · {{ domain.code }}</div>
+    <div class="dashboard-kicker">TECHNICAL DOMAIN · {{ domain.code }}{% if selected_year %} · {{ selected_year.year }}{% endif %}{% if selected_phase %} · {{ selected_phase.name }}{% endif %}</div>
     <h2>{{ domain.name }}</h2>
     <p>{{ team_details|length }} team{{ '' if team_details|length == 1 else 's' }} in this domain.</p>
   </div>
   <a class="btn btn-outline-primary" href="{{ url_for('main.home') }}">All domains</a>
 </div>
+<form method="get" class="surface-card row align-items-end g-3 mb-4">
+  <div class="col-sm-5"><label class="form-label" for="domain-year">Academic year</label><select class="form-select" id="domain-year" name="year_id">{% for year in years %}<option value="{{ year.id }}" {% if selected_year and selected_year.id == year.id %}selected{% endif %}>{{ year.year }}</option>{% endfor %}</select></div>
+  <div class="col-sm-5"><label class="form-label" for="domain-phase">Phase</label><select class="form-select" id="domain-phase" name="phase_id">{% for phase in phases %}<option value="{{ phase.id }}" {% if selected_phase and selected_phase.id == phase.id %}selected{% endif %}>{{ phase.name }}{% if phase.completed %} · Completed{% endif %}</option>{% endfor %}</select></div>
+  <div class="col-sm-2"><button class="btn btn-primary w-100">Show</button></div>
+</form>
 {% for detail in team_details %}
 {% set team = detail.team %}
+{% set project = detail.project %}
 <section class="surface-card mb-3">
   <div class="d-flex flex-wrap justify-content-between gap-2">
     <div>
-      <div class="dashboard-kicker">{{ team.team_code }} · {{ team.registration_status }}</div>
-      <h3>{{ team.project_title or team.name or 'Project pending' }}</h3>
-      {% if team.leader_name %}<p class="mb-1"><strong>Team leader:</strong> {{ team.leader_name }}</p>{% endif %}
+      <div class="dashboard-kicker">{{ team.team_code }}</div>
+      <a class="text-decoration-none" href="{{ url_for('main.public_project_detail', assignment_id=project.id, year_id=selected_year.id, phase_id=selected_phase.id) }}"><h3>{{ project.project_title or team.name or 'Project pending' }}</h3></a>
     </div>
   </div>
-  {% if team.abstract %}<div class="mt-3">{{ team.abstract|rich_text }}</div>{% endif %}
-  {% if team.members %}
-  <h5 class="mt-3">Team members</h5>
-  <ul class="mb-0">
-    {% for member in team.members %}
-    <li>{{ member.full_name }}{% if is_admin %} · {{ member.prn or 'No student ID' }} · {{ member.department or 'Department not set' }}{% if member.year %} · {{ member.year }}{% endif %}{% if member.email %} · {{ member.email }}{% endif %}{% if member.phone %} · {{ member.phone }}{% endif %}{% if member.user %} · Login: {{ member.user.username }}{% endif %}{% endif %}</li>
-    {% endfor %}
-  </ul>
-  {% else %}<p class="muted mt-3 mb-0">No members registered yet.</p>{% endif %}
+  {% if project.abstract %}<div class="mt-3">{{ project.abstract|rich_text }}</div>{% endif %}
+  <p class="muted mt-3 mb-0">{{ detail.member_count }} team member{{ '' if detail.member_count == 1 else 's' }}</p>
+  {% if project.problem_statement or project.objectives or project.technologies %}
+  <div class="row g-3 mt-1">
+    {% if project.problem_statement %}<div class="col-12"><h5>Problem statement</h5><div class="project-copy">{{ project.problem_statement|rich_text }}</div></div>{% endif %}
+    {% if project.objectives %}<div class="col-md-6"><h5>Objectives</h5><div class="project-copy">{{ project.objectives|rich_text }}</div></div>{% endif %}
+    {% if project.technologies %}<div class="col-md-6"><h5>Technologies</h5><div class="project-copy">{{ project.technologies|rich_text }}</div></div>{% endif %}
+  </div>
+  {% endif %}
+  {% if project.problem_statement_files %}
+  <h5 class="mt-3">Problem statement PDFs</h5>
+  <ul>{% for statement in project.problem_statement_files %}<li><a href="{{ url_for('main.public_phase_problem_statement', statement_id=statement.id) }}">{{ statement.original_name }}</a></li>{% endfor %}</ul>
+  {% endif %}
+  {% if project.prototype_photos %}
+  <h5 class="mt-3">Final prototype photos</h5>
+  <div class="row g-2">{% for photo in project.prototype_photos %}<div class="col-sm-6 col-lg-4"><a href="{{ url_for('main.public_phase_project_photo', photo_id=photo.id) }}"><img class="img-fluid rounded border" src="{{ url_for('main.public_phase_project_photo', photo_id=photo.id) }}" alt="Prototype photo for {{ team.team_code }}"></a></div>{% endfor %}</div>
+  {% endif %}
   {% if is_admin %}
+  {% if team.members %}
+  <h5 class="mt-3">Registered team members</h5>
+  <ul class="mb-0">{% for member in team.members %}<li>{{ member.full_name }} · {{ member.prn or 'No student ID' }} · {{ member.department or 'Department not set' }}{% if member.year %} · {{ member.year }}{% endif %}{% if member.email %} · {{ member.email }}{% endif %}{% if member.phone %} · {{ member.phone }}{% endif %}{% if member.user %} · Login: {{ member.user.username }}{% endif %}</li>{% endfor %}</ul>
+  {% endif %}
   <hr>
   <div class="row g-3">
     <div class="col-md-6">
@@ -49,13 +66,13 @@
       <p class="mb-1"><strong>Judges:</strong> {{ detail.judge_names|join(', ') or 'Not assigned' }}</p>
       <p class="mb-1"><strong>Leader account:</strong> {{ detail.leader_account.username if detail.leader_account else 'Not created' }}</p>
       <h5 class="mt-3">Scores</h5>
-      <p class="mb-1"><strong>Admin:</strong> {% if detail.admin_score %}{{ '%.1f'|format(detail.admin_score.total) }} / 40 · {{ 'Final' if detail.admin_score.finalized else 'Draft' }}{% else %}Not entered{% endif %}</p>
+      <p class="mb-1"><strong>Admin:</strong> {% if detail.admin_score and detail.admin_score.finalized %}{{ '%.1f'|format(detail.admin_score.total) }} / 40 · Approved{% else %}Waiting{% endif %}</p>
       {% for evaluation in detail.evaluations %}
-      <p class="mb-1"><strong>Judge {{ evaluation.judge.display_name or evaluation.judge.username }}:</strong> {{ '%.1f'|format(evaluation.total) }} / 60 · {{ 'Approved' if evaluation.approved else ('Submitted' if evaluation.finalized else 'Draft') }}</p>
-      {% endfor %}
+      <p class="mb-1"><strong>Judge {{ evaluation.judge.display_name or evaluation.judge.username }}:</strong> {% if evaluation.approved %}{{ '%.1f'|format(evaluation.total) }} / 60 · Approved{% else %}Waiting{% endif %}</p>
+      {% else %}<p class="mb-1"><strong>Judge:</strong> Waiting</p>{% endfor %}
       {% for proposal in detail.mentor_scores %}
-      <p class="mb-1"><strong>Mentor {{ proposal.mentor.display_name or proposal.mentor.username }}:</strong> {{ '%.1f'|format(proposal.total) }} / 40 · {{ proposal.status }}</p>
-      {% endfor %}
+      <p class="mb-1"><strong>Mentor {{ proposal.mentor.display_name or proposal.mentor.username }}:</strong> {% if proposal.status == 'Approved' %}{{ '%.1f'|format(proposal.total) }} / 40 · Approved{% else %}Waiting{% endif %}</p>
+      {% else %}<p class="mb-1"><strong>Mentor:</strong> Waiting</p>{% endfor %}
     </div>
   </div>
   {% endif %}

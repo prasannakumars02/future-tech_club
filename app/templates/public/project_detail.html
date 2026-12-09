@@ -1,0 +1,65 @@
+{% extends 'base.html' %}
+{% block title %}{{ assignment.team.team_code }} · {{ selected_phase.name }} project{% endblock %}
+{% block content %}
+<div class="dashboard-intro">
+  <div>
+    <div class="dashboard-kicker">PUBLIC PROJECT · {{ selected_year.year }} · {{ selected_phase.name }}</div>
+    <h2>{{ assignment.team.team_code }} · {{ assignment.team.domain.name if assignment.team.domain else 'Project' }}</h2>
+    <p>Project details and prototype photos shared for this phase.</p>
+  </div>
+  <a class="btn btn-outline-primary" href="{{ url_for('main.public_projects', year_id=selected_year.id, phase_id=selected_phase.id) }}">Back to project gallery</a>
+</div>
+<article class="surface-card">
+  <div class="d-flex flex-wrap justify-content-between gap-2">
+    <h3>{{ assignment.project_title or 'Project update pending' }}</h3>
+    <span class="info-chip">{{ member_count }} members</span>
+  </div>
+  <section class="mt-4" aria-labelledby="public-project-details-heading">
+    <h4 id="public-project-details-heading">Project details</h4>
+    <div class="row g-3">
+      {% for field, label in [('abstract', 'Abstract'), ('problem_statement', 'Problem statement (PS)'), ('objectives', 'Objectives'), ('technologies', 'Technologies used')] %}
+      <div class="col-md-6">
+        <h5>{{ label }}</h5>
+        {% if assignment|attr(field) %}
+        <div class="project-copy">{{ assignment|attr(field)|rich_text }}</div>
+        {% else %}
+        <p class="project-copy muted mb-0">Not provided yet.</p>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+  {% if assignment.problem_statement_files %}
+  <h4 class="mt-4">Problem statement PDFs</h4>
+  <ul>{% for document in assignment.problem_statement_files %}<li><a href="{{ url_for('main.public_phase_problem_statement', statement_id=document.id) }}">{{ document.original_name }}</a></li>{% endfor %}</ul>
+  {% endif %}
+  <h4 class="mt-4">Final prototype photos</h4>
+  {% if assignment.prototype_photos %}
+  <div class="row g-3">
+    {% for photo in assignment.prototype_photos %}
+    <div class="col-sm-6 col-lg-4"><a href="{{ url_for('main.public_phase_project_photo', photo_id=photo.id) }}"><img class="img-fluid rounded border" src="{{ url_for('main.public_phase_project_photo', photo_id=photo.id) }}" alt="Prototype photo for {{ assignment.team.team_code }}"></a></div>
+    {% endfor %}
+  </div>
+  {% else %}<p class="muted mb-0">No prototype photos have been uploaded for this phase yet.</p>{% endif %}
+  <hr class="my-4">
+  <section aria-labelledby="public-project-team-heading">
+    <h4 id="public-project-team-heading">Project team &amp; assigned staff</h4>
+    {% for participant in public_participants %}
+    <div class="member-row d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <strong>{{ participant.name }}</strong><span class="info-chip">{{ participant.role }}</span>
+    </div>
+    {% else %}<p class="muted mb-0">No participant names are available for this phase.</p>{% endfor %}
+  </section>
+  <hr class="my-4">
+  <section aria-labelledby="public-approved-score-heading">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <h4 id="public-approved-score-heading" class="mb-0">Approved evaluation total</h4>
+      {% if approved_total is not none %}
+      <span class="info-chip">{{ '%.1f'|format(approved_total) }} / 100 · Approved</span>
+      {% else %}
+      <span class="info-chip">Waiting for approved marks</span>
+      {% endif %}
+    </div>
+  </section>
+</article>
+{% endblock %}

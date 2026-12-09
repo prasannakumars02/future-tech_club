@@ -42,6 +42,9 @@ class Config:
     SQLALCHEMY_TRACK_MODIFICATIONS = False
     SQLALCHEMY_ENGINE_OPTIONS = {"pool_pre_ping": True, "pool_recycle": 300}
     MAX_CONTENT_LENGTH = 300 * 1024 * 1024
+    PROJECT_SHARED_MEDIA_MAX_BYTES = int(
+        os.getenv("PROJECT_SHARED_MEDIA_MAX_BYTES", str(1536 * 1024))
+    )
     UPLOAD_FOLDER = os.getenv("UPLOAD_FOLDER", str(BASE_DIR / "uploads"))
     CERTIFICATE_PUBLIC_BASE_URL = (
         os.getenv("CERTIFICATE_PUBLIC_BASE_URL", "").strip().rstrip("/")

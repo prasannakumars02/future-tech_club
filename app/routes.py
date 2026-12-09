@@ -45,7 +45,7 @@ from werkzeug.utils import secure_filename
 from werkzeug.exceptions import HTTPException
 from .extensions import csrf, db
 from .onlyoffice import InvalidOnlyOfficeToken, decode_onlyoffice_token, encode_onlyoffice_token
-from .models import User, Team, TeamMember, Domain, Evaluation, AdminEvaluation, MentorEvaluation, TeamTask, WorkTask, WorkTaskAssignment, TaskDeadlineReminder, TeamChatMessage, AdminChatMessage, Nomination, ProjectVideo, TeamSubmission, TeamProblemStatement, Winner, DomainResultPublication, UserNotification, CertificateType, CertificateTemplate, Certificate, Announcement, AuditLog, JudgeAssignment, MentorTeamAssignment, CoordinatorDomainAssignment, CoordinatorTeamAssignment, LoginAttempt, SiteSetting, Attendance
+from .models import AcademicYear, PhaseAdminEvaluation, PhaseJudgeEvaluation, PhaseMentorEvaluation, PhaseProblemStatement, PhaseProjectPhoto, PhaseTeamAssignment, PhaseUserAssignment, ProjectPhase, User, Team, TeamMember, Domain, Evaluation, AdminEvaluation, MentorEvaluation, TeamTask, WorkTask, WorkTaskAssignment, TaskDeadlineReminder, TeamChatMessage, AdminChatMessage, Nomination, ProjectVideo, TeamSubmission, TeamProblemStatement, Winner, DomainResultPublication, UserNotification, CertificateType, CertificateTemplate, Certificate, Announcement, AuditLog, JudgeAssignment, MentorTeamAssignment, CoordinatorDomainAssignment, CoordinatorTeamAssignment, LoginAttempt, SiteSetting, Attendance
 from .rich_text import sanitize_rich_text
 
 main = Blueprint("main", __name__)
@@ -58,7 +58,6 @@ CHAT_EDIT_WINDOW = timedelta(minutes=5)
 CHAT_FILE_MAX_BYTES = 25 * 1024 * 1024
 TASK_FILE_MAX_BYTES = 25 * 1024 * 1024
 TEAM_SUBMISSION_MAX_BYTES = 25 * 1024 * 1024
-TEAM_PROBLEM_STATEMENT_MAX_BYTES = 25 * 1024 * 1024
 TEAM_SUBMISSION_EXTENSIONS = {
     "ppt": {".ppt", ".pptx"},
     "documentation": {".pdf", ".doc", ".docx"},
@@ -163,6 +162,140 @@ def parse_scores(limits):
             abort(400, description=f"Score for {field} must be between 0 and {maximum}.")
         scores[field] = score
     return scores
+
+
+def phase_is_read_only(phase):
+    return phase.completed or not phase.academic_year.active
+
+
+def has_phase_roster_access(assignment, user):
+    return PhaseUserAssignment.query.filter_by(
+        phase_team_assignment_id=assignment.id,
+        user_id=user.id,
+        role=user.role,
+    ).first() is not None
+
+
+def phase_assignment_for_user(assignment_id, user, allowed_roles=None):
+    assignment = db.get_or_404(PhaseTeamAssignment, assignment_id)
+    if user.role == "admin":
+        return assignment
+    phase_roles = {user.role}
+    if allowed_roles is not None:
+        phase_roles.intersection_update(allowed_roles)
+    if not phase_roles:
+        abort(404)
+    if user.role in {"team_leader", "team_member"} and phase_is_read_only(
+        assignment.phase
+    ):
+        if has_phase_roster_access(assignment, user):
+            return assignment
+        abort(404)
+    role_assignments = PhaseUserAssignment.query.filter(
+        PhaseUserAssignment.phase_team_assignment_id == assignment.id,
+        PhaseUserAssignment.role.in_(phase_roles),
+    )
+    if role_assignments.first() is not None:
+        access = role_assignments.filter(
+            PhaseUserAssignment.user_id == user.id
+        ).first()
+        if access is None:
+            abort(404)
+    elif not can_view_team(user, assignment.team):
+        abort(404)
+    return assignment
+
+
+def phase_user_assignments(user):
+    if user.role == "admin":
+        return PhaseTeamAssignment.query.join(ProjectPhase).join(
+            AcademicYear
+        ).join(Team).order_by(
+            AcademicYear.year.desc(),
+            ProjectPhase.phase_number,
+            Team.team_code,
+        ).all()
+    legacy_team_ids = {
+        team.id for team in assigned_teams_for_user(user)
+    }
+    explicitly_assigned_ids = {
+        assignment_id
+        for (assignment_id,) in db.session.query(
+            PhaseUserAssignment.phase_team_assignment_id
+        ).filter_by(user_id=user.id).all()
+    }
+    if not legacy_team_ids and not explicitly_assigned_ids:
+        return []
+    assignment_scope = []
+    if explicitly_assigned_ids:
+        assignment_scope.append(
+            PhaseTeamAssignment.id.in_(explicitly_assigned_ids)
+        )
+    if legacy_team_ids:
+        assignment_scope.append(
+            PhaseTeamAssignment.team_id.in_(legacy_team_ids)
+        )
+    assignments = PhaseTeamAssignment.query.join(ProjectPhase).join(
+        AcademicYear
+    ).join(Team).filter(or_(*assignment_scope)).order_by(
+        AcademicYear.year.desc(),
+        ProjectPhase.phase_number,
+        Team.team_code,
+    ).all()
+    visible = []
+    for assignment in assignments:
+        assigned_role = PhaseUserAssignment.query.filter_by(
+            phase_team_assignment_id=assignment.id,
+            role=user.role,
+        ).first()
+        if user.role in {"team_leader", "team_member"} and phase_is_read_only(
+            assignment.phase
+        ):
+            if has_phase_roster_access(assignment, user):
+                visible.append(assignment)
+            continue
+        if (
+            assigned_role and assigned_role.user_id == user.id
+        ) or (
+            not assigned_role
+            and assignment.team_id in legacy_team_ids
+            and can_view_team(user, assignment.team)
+        ):
+            visible.append(assignment)
+    return visible
+
+
+def visible_phase_assignments_by_team(user):
+    grouped = {}
+    for assignment in phase_user_assignments(user):
+        grouped.setdefault(assignment.team_id, []).append(assignment)
+    return grouped
+
+
+def selected_project_phase(year_id=None, phase_id=None):
+    years = AcademicYear.query.order_by(AcademicYear.year.desc()).all()
+    if not years:
+        return None, None
+    active_year = AcademicYear.query.filter_by(active=True).first()
+    year = db.session.get(AcademicYear, year_id) if year_id else active_year
+    if year is None:
+        abort(404)
+    phases = ProjectPhase.query.filter_by(
+        academic_year_id=year.id
+    ).order_by(ProjectPhase.phase_number).all()
+    if phase_id:
+        phase = db.session.get(ProjectPhase, phase_id)
+        if phase is None:
+            abort(404)
+        if phase.academic_year_id != year.id:
+            phase = None
+    else:
+        phase = None
+    if phase is None:
+        phase = next((item for item in phases if not item.completed), None)
+        if phase is None and phases:
+            phase = phases[-1]
+    return year, phase
 
 
 def assigned_teams_for_user(user):
@@ -699,7 +832,57 @@ def chat_upload_response(message):
     }
 
 
-def approved_team_score_details(team):
+def approved_team_score_details(team, phase_id=None):
+    if phase_id is None:
+        _, selected_phase = selected_project_phase()
+        phase_id = selected_phase.id if selected_phase else None
+    phase_assignment = (
+        PhaseTeamAssignment.query.filter_by(team_id=team.id)
+        .join(ProjectPhase)
+        .filter(ProjectPhase.id == phase_id)
+        .first()
+        if phase_id
+        else None
+    )
+    if phase_assignment:
+        judges = PhaseJudgeEvaluation.query.filter_by(
+            phase_team_assignment_id=phase_assignment.id,
+            finalized=True,
+            approved=True,
+        ).order_by(PhaseJudgeEvaluation.judge_id).all()
+        admin_score = PhaseAdminEvaluation.query.filter_by(
+            phase_team_assignment_id=phase_assignment.id,
+            finalized=True,
+        ).first()
+        mentor_scores = PhaseMentorEvaluation.query.filter_by(
+            phase_team_assignment_id=phase_assignment.id,
+            status="Approved",
+        ).order_by(PhaseMentorEvaluation.submitted_at.desc()).all()
+        any_phase_evaluation = (
+            admin_score
+            or PhaseJudgeEvaluation.query.filter_by(
+                phase_team_assignment_id=phase_assignment.id
+            ).first()
+            or PhaseMentorEvaluation.query.filter_by(
+                phase_team_assignment_id=phase_assignment.id
+            ).first()
+        )
+        legacy_compatible_phase = (
+            phase_assignment.phase.academic_year.year == 2026
+            and phase_assignment.phase.phase_number == 1
+        )
+        if any_phase_evaluation or not legacy_compatible_phase:
+            return {
+                "judges": judges,
+                "admin_score": admin_score,
+                "mentor_scores": mentor_scores,
+                "total": (
+                    sum(score.total for score in judges) / len(judges)
+                    + admin_score.total
+                    if judges and admin_score
+                    else None
+                ),
+            }
     judges = Evaluation.query.filter_by(
         team_id=team.id, finalized=True, approved=True
     ).order_by(Evaluation.judge_id).all()
@@ -729,7 +912,7 @@ def save_site_setting(key, value):
         setting.value = value
 
 
-def validate_image_upload(file):
+def validate_image_upload(file, max_bytes=5 * 1024 * 1024):
     extensions = {
         ".png": b"\x89PNG\r\n\x1a\n",
         ".jpg": b"\xff\xd8\xff",
@@ -741,7 +924,7 @@ def validate_image_upload(file):
     if not signature:
         return False
     file.stream.seek(0, os.SEEK_END)
-    if file.stream.tell() > 5 * 1024 * 1024:
+    if file.stream.tell() > max_bytes:
         file.stream.seek(0)
         return False
     file.stream.seek(8)
@@ -811,9 +994,19 @@ def save_team_submission(team, submission_type, upload):
     if not original_name:
         flash("Choose a file with a valid name.", "danger")
         return None
-    contents = upload.stream.read(TEAM_SUBMISSION_MAX_BYTES + 1)
-    if len(contents) > TEAM_SUBMISSION_MAX_BYTES:
-        flash("Project submissions cannot exceed 25 MB.", "danger")
+    max_bytes = TEAM_SUBMISSION_MAX_BYTES
+    if submission_type == "documentation" and extension == ".pdf":
+        max_bytes = current_app.config["PROJECT_SHARED_MEDIA_MAX_BYTES"]
+    contents = upload.stream.read(max_bytes + 1)
+    if len(contents) > max_bytes:
+        if submission_type == "documentation" and extension == ".pdf":
+            flash(
+                "Project PDFs cannot exceed "
+                f"{max_bytes / (1024 * 1024):g} MB.",
+                "danger",
+            )
+        else:
+            flash("Project submissions cannot exceed 25 MB.", "danger")
         return None
     if not contents:
         flash("The selected submission file is empty.", "danger")
@@ -2651,9 +2844,152 @@ def certificates_for_user(user):
 @main.route("/")
 def home():
     domains = Domain.query.order_by(Domain.id).all()
-    teams = Team.query.count()
+    years = AcademicYear.query.order_by(AcademicYear.year.desc()).all()
+    year, phase = selected_project_phase(
+        request.args.get("year_id", type=int),
+        request.args.get("phase_id", type=int),
+    )
+    assignments = (
+        PhaseTeamAssignment.query.filter_by(phase_id=phase.id).all()
+        if phase else []
+    )
+    assignments_by_domain = {}
+    for assignment in assignments:
+        assignments_by_domain.setdefault(assignment.team.domain_id, []).append(
+            assignment
+        )
+    member_counts = {
+        assignment.id: PhaseUserAssignment.query.filter_by(
+            phase_team_assignment_id=assignment.id,
+            role="team_member",
+        ).count()
+        for assignment in assignments
+    }
     announcements = Announcement.query.order_by(Announcement.created_at.desc()).limit(5).all()
-    return render_template("public/home.html", domains=domains, teams=teams, announcements=announcements)
+    return render_template(
+        "public/home.html",
+        domains=domains,
+        teams=len(assignments),
+        years=years,
+        selected_year=year,
+        selected_phase=phase,
+        phases=year.phases if year else [],
+        assignments=assignments,
+        member_counts=member_counts,
+        assignments_by_domain=assignments_by_domain,
+        announcements=announcements,
+    )
+
+
+@main.route("/projects/public")
+def public_projects():
+    years = AcademicYear.query.order_by(AcademicYear.year.desc()).all()
+    year, phase = selected_project_phase(
+        request.args.get("year_id", type=int),
+        request.args.get("phase_id", type=int),
+    )
+    assignments = (
+        PhaseTeamAssignment.query.join(Team)
+        .filter(PhaseTeamAssignment.phase_id == phase.id)
+        .order_by(Team.domain_id, Team.team_code)
+        .all()
+        if phase else []
+    )
+    member_counts = {
+        assignment.id: PhaseUserAssignment.query.filter_by(
+            phase_team_assignment_id=assignment.id, role="team_member"
+        ).count()
+        for assignment in assignments
+    }
+    return render_template(
+        "public/projects.html",
+        years=years,
+        selected_year=year,
+        selected_phase=phase,
+        phases=year.phases if year else [],
+        assignments=assignments,
+        member_counts=member_counts,
+        domains=Domain.query.order_by(Domain.id).all(),
+    )
+
+
+@main.route("/projects/public/<int:assignment_id>")
+def public_project_detail(assignment_id):
+    assignment = db.get_or_404(PhaseTeamAssignment, assignment_id)
+    year, phase = selected_project_phase(
+        request.args.get("year_id", type=int),
+        request.args.get("phase_id", type=int),
+    )
+    if phase is None or assignment.phase_id != phase.id:
+        abort(404)
+    member_count = PhaseUserAssignment.query.filter_by(
+        phase_team_assignment_id=assignment.id,
+        role="team_member",
+    ).count()
+    participant_assignments = PhaseUserAssignment.query.filter(
+        PhaseUserAssignment.phase_team_assignment_id == assignment.id,
+        PhaseUserAssignment.role.in_(
+            ("team_leader", "team_member", "mentor", "coordinator")
+        ),
+    ).join(User).order_by(User.display_name, PhaseUserAssignment.role).all()
+    role_labels = {
+        "team_leader": "Team Leader",
+        "team_member": "Team Member",
+        "mentor": "Mentor",
+        "coordinator": "Coordinator",
+    }
+    role_order = {
+        "Team Leader": 0,
+        "Team Member": 1,
+        "Coordinator": 2,
+        "Mentor": 3,
+    }
+    participants_by_user = {}
+    for participant_assignment in participant_assignments:
+        user = participant_assignment.user
+        display_name = (user.display_name or "").strip()
+        if not display_name and participant_assignment.role == "team_leader":
+            display_name = (assignment.team.leader_name or "").strip()
+        if (
+            not display_name
+            and participant_assignment.role == "team_member"
+            and user.member_record
+        ):
+            display_name = (user.member_record.full_name or "").strip()
+        if display_name:
+            participant = participants_by_user.setdefault(
+                user.id,
+                {"name": display_name, "roles": []},
+            )
+            role_label = role_labels[participant_assignment.role]
+            if role_label not in participant["roles"]:
+                participant["roles"].append(role_label)
+    public_participants = []
+    for participant in participants_by_user.values():
+        participant["roles"].sort(key=role_order.get)
+        public_participants.append({
+            "name": participant["name"],
+            "role": " · ".join(participant["roles"]),
+            "order": min(role_order[role] for role in participant["roles"]),
+        })
+    public_participants.sort(
+        key=lambda participant: (
+            participant["order"],
+            participant["name"].casefold(),
+        )
+    )
+    approved_total = approved_team_score_details(
+        assignment.team, assignment.phase_id
+    )["total"]
+    return render_template(
+        "public/project_detail.html",
+        assignment=assignment,
+        member_count=member_count,
+        public_participants=public_participants,
+        approved_total=approved_total,
+        selected_year=year,
+        selected_phase=phase,
+    )
 
 
 @main.route("/healthz")
@@ -2670,15 +3006,44 @@ def health_check():
 @main.route("/domains/<int:domain_id>")
 def public_domain_details(domain_id):
     domain = db.get_or_404(Domain, domain_id)
-    teams = Team.query.filter_by(domain_id=domain.id).order_by(Team.team_code).all()
+    year, phase = selected_project_phase(
+        request.args.get("year_id", type=int),
+        request.args.get("phase_id", type=int),
+    )
     is_admin = current_user.is_authenticated and current_user.role == "admin"
     domain_coordinators = CoordinatorDomainAssignment.query.filter_by(
         domain_id=domain.id
     ).all() if is_admin else []
+    assignments = (
+        PhaseTeamAssignment.query.join(Team)
+        .filter(
+            Team.domain_id == domain.id,
+            PhaseTeamAssignment.phase_id == phase.id,
+        )
+        .join(ProjectPhase)
+        .order_by(Team.team_code)
+        .all()
+        if phase else []
+    )
     team_details = []
-    for team in teams:
-        detail = {"team": team}
+    for assignment in assignments:
+        team = assignment.team
+        member_count = PhaseUserAssignment.query.filter_by(
+            phase_team_assignment_id=assignment.id, role="team_member"
+        ).count()
+        detail = {
+            "team": team,
+            "project": assignment,
+            "member_count": member_count,
+        }
         if is_admin:
+            detail["phase_members"] = [
+                link.user
+                for link in PhaseUserAssignment.query.filter_by(
+                    phase_team_assignment_id=assignment.id,
+                    role="team_member",
+                ).all()
+            ]
             mentor_assignments = MentorTeamAssignment.query.filter_by(
                 team_id=team.id
             ).all()
@@ -2735,6 +3100,10 @@ def public_domain_details(domain_id):
         domain=domain,
         team_details=team_details,
         is_admin=is_admin,
+        years=AcademicYear.query.order_by(AcademicYear.year.desc()).all(),
+        selected_year=year,
+        selected_phase=phase,
+        phases=year.phases if year else [],
     )
 
 
@@ -3180,6 +3549,7 @@ def admin_dashboard():
         User.role, User.display_name, User.username
     ).all()
     all_teams = Team.query.order_by(Team.team_code).all()
+    phase_assignments_by_team = visible_phase_assignments_by_team(current_user)
     team_labels = {team.id: team.team_code for team in all_teams}
     account_team_labels = {
         account.id: [team_labels[account.team_id]]
@@ -3227,6 +3597,34 @@ def admin_dashboard():
             "admin_score": admin_score,
             "mentor_proposal": latest_mentor_proposal,
         })
+    phase_judge_evaluations = PhaseJudgeEvaluation.query.filter_by(
+        finalized=True
+    ).order_by(PhaseJudgeEvaluation.submitted_at).all()
+    phase_judge_reviews = [
+        evaluation for evaluation in phase_judge_evaluations
+        if not evaluation.approved
+    ]
+    phase_mentor_reviews = PhaseMentorEvaluation.query.filter_by(
+        status="Pending"
+    ).order_by(PhaseMentorEvaluation.submitted_at).all()
+    selected_year, selected_phase = selected_project_phase(
+        request.args.get("year_id", type=int),
+        request.args.get("phase_id", type=int),
+    )
+    selected_phase_assignments = (
+        PhaseTeamAssignment.query.filter_by(phase_id=selected_phase.id)
+        .join(Team)
+        .order_by(Team.team_code)
+        .all()
+        if selected_phase
+        else []
+    )
+    selected_phase_scores = {
+        assignment.id: approved_team_score_details(
+            assignment.team, assignment.phase_id
+        )
+        for assignment in selected_phase_assignments
+    }
     nominations_generated = db.session.get(SiteSetting, "nominations_generated")
     return render_template("admin/dashboard.html",
         teams=Team.query.count(), users=User.query.count(),
@@ -3241,12 +3639,23 @@ def admin_dashboard():
         ).order_by(Evaluation.submitted_at.asc()).all(),
         admin_evaluations=AdminEvaluation.query.count(),
         pending_mentor_evaluations=MentorEvaluation.query.filter_by(status="Pending").count(),
+        phase_judge_evaluations=phase_judge_evaluations,
+        phase_judge_reviews=phase_judge_reviews,
+        phase_mentor_reviews=phase_mentor_reviews,
+        phase_pending_judge_count=len(phase_judge_reviews),
+        phase_pending_mentor_count=len(phase_mentor_reviews),
+        academic_years=AcademicYear.query.order_by(AcademicYear.year.desc()).all(),
+        selected_year=selected_year,
+        selected_phase=selected_phase,
+        selected_phase_assignments=selected_phase_assignments,
+        selected_phase_scores=selected_phase_scores,
         mentor_evaluations=MentorEvaluation.query.order_by(
             MentorEvaluation.submitted_at.desc()
         ).all(),
         nominations=Nomination.query.count(), winners=Winner.query.count(),
         domains=Domain.query.order_by(Domain.id).all(),
         all_teams=all_teams,
+        phase_assignments_by_team=phase_assignments_by_team,
         evaluation_progress=evaluation_progress,
         admin_score_by_team={
             entry["team"].id: entry["admin_score"]
@@ -3483,7 +3892,8 @@ def download_event_backup():
             )
             writer = csv.writer(text_stream)
             writer.writerow([
-                "team_id", "team_code", "evaluation_type", "evaluator",
+                "team_id", "team_code", "academic_year", "phase",
+                "evaluation_type", "evaluator",
                 "question", "marks", "maximum", "approval_status", "submitted_at",
             ])
             for evaluation_type, records, fields, status_for in (
@@ -3527,6 +3937,80 @@ def download_event_backup():
                         writer.writerow([
                             evaluation.team_id,
                             team_codes[evaluation.team_id],
+                            "",
+                            "",
+                            evaluation_type,
+                            evaluator,
+                            label,
+                            getattr(evaluation, field),
+                            maximum,
+                            status_for(evaluation),
+                            submitted_at.isoformat() if submitted_at else "",
+                        ])
+            phase_assignments = PhaseTeamAssignment.query.join(
+                ProjectPhase
+            ).join(AcademicYear).order_by(
+                AcademicYear.year, ProjectPhase.phase_number, PhaseTeamAssignment.team_id
+            ).all()
+            for assignment in phase_assignments:
+                scope = (
+                    assignment.phase.academic_year.year,
+                    assignment.phase.name,
+                )
+                phase_evaluations = (
+                    (
+                        "admin",
+                        PhaseAdminEvaluation.query.filter_by(
+                            phase_team_assignment_id=assignment.id
+                        ).first(),
+                        question_labels["admin"],
+                        lambda item: "Approved" if item.finalized else "Pending approval",
+                    ),
+                    *[
+                        (
+                            "judge",
+                            evaluation,
+                            question_labels["judge"],
+                            lambda item: (
+                                "Approved" if item.approved
+                                else "Pending approval" if item.finalized
+                                else "Draft"
+                            ),
+                        )
+                        for evaluation in PhaseJudgeEvaluation.query.filter_by(
+                            phase_team_assignment_id=assignment.id
+                        ).order_by(PhaseJudgeEvaluation.judge_id).all()
+                    ],
+                    *[
+                        (
+                            "mentor",
+                            evaluation,
+                            question_labels["mentor"],
+                            lambda item: item.status,
+                        )
+                        for evaluation in PhaseMentorEvaluation.query.filter_by(
+                            phase_team_assignment_id=assignment.id
+                        ).order_by(PhaseMentorEvaluation.mentor_id).all()
+                    ],
+                )
+                for evaluation_type, evaluation, fields, status_for in phase_evaluations:
+                    if evaluation is None:
+                        continue
+                    evaluator = (
+                        evaluation.judge.display_name or evaluation.judge.username
+                        if evaluation_type == "judge"
+                        else evaluation.mentor.display_name or evaluation.mentor.username
+                        if evaluation_type == "mentor"
+                        else "Admin"
+                    )
+                    submitted_at = getattr(
+                        evaluation, "submitted_at", None
+                    ) or getattr(evaluation, "reviewed_at", None)
+                    for field, label, maximum in fields:
+                        writer.writerow([
+                            assignment.team_id,
+                            assignment.team.team_code,
+                            *scope,
                             evaluation_type,
                             evaluator,
                             label,
@@ -3562,7 +4046,7 @@ def download_event_backup():
             admin_fields = question_labels["admin"]
             judge_fields = question_labels["judge"]
             writer.writerow(
-                ["team_id", "team_code", "approved_judge_count"]
+                ["team_id", "team_code", "academic_year", "phase", "approved_judge_count"]
                 + [
                     f"judge_{field}_average_out_of_{maximum}"
                     for field, _, maximum in judge_fields
@@ -3617,7 +4101,69 @@ def download_event_backup():
                     for field, _, _ in admin_fields
                 ]
                 writer.writerow(
-                    [team.id, team.team_code, len(judge_evaluations)]
+                    [team.id, team.team_code, "", "", len(judge_evaluations)]
+                    + judge_question_averages
+                    + [judge_total if judge_total is not None else ""]
+                    + admin_question_marks
+                    + [
+                        admin_score.total if admin_score else "",
+                        approved_total if approved_total is not None else "",
+                        completion_status,
+                    ]
+                )
+            for assignment in PhaseTeamAssignment.query.join(
+                ProjectPhase
+            ).join(AcademicYear).order_by(
+                AcademicYear.year, ProjectPhase.phase_number, PhaseTeamAssignment.team_id
+            ).all():
+                judge_evaluations = PhaseJudgeEvaluation.query.filter_by(
+                    phase_team_assignment_id=assignment.id,
+                    finalized=True,
+                    approved=True,
+                ).order_by(PhaseJudgeEvaluation.judge_id).all()
+                admin_score = PhaseAdminEvaluation.query.filter_by(
+                    phase_team_assignment_id=assignment.id,
+                    finalized=True,
+                ).first()
+                judge_total = (
+                    sum(evaluation.total for evaluation in judge_evaluations)
+                    / len(judge_evaluations)
+                    if judge_evaluations else None
+                )
+                approved_total = (
+                    judge_total + admin_score.total
+                    if judge_total is not None and admin_score else None
+                )
+                if judge_total is not None and admin_score:
+                    completion_status = "Complete"
+                elif judge_total is None and admin_score is None:
+                    completion_status = (
+                        "Awaiting approved judge and finalized admin marks"
+                    )
+                elif judge_total is None:
+                    completion_status = "Awaiting approved judge marks"
+                else:
+                    completion_status = "Awaiting finalized admin marks"
+                judge_question_averages = [
+                    (
+                        sum(getattr(evaluation, field) for evaluation in judge_evaluations)
+                        / len(judge_evaluations)
+                        if judge_evaluations else ""
+                    )
+                    for field, _, _ in judge_fields
+                ]
+                admin_question_marks = [
+                    getattr(admin_score, field) if admin_score else ""
+                    for field, _, _ in admin_fields
+                ]
+                writer.writerow(
+                    [
+                        assignment.team_id,
+                        assignment.team.team_code,
+                        assignment.phase.academic_year.year,
+                        assignment.phase.name,
+                        len(judge_evaluations),
+                    ]
                     + judge_question_averages
                     + [judge_total if judge_total is not None else ""]
                     + admin_question_marks
@@ -3735,6 +4281,188 @@ def admin_teams():
     )
 
 
+@main.route("/admin/project-cycles", methods=["GET", "POST"])
+@roles_required("admin")
+def admin_project_cycles():
+    if request.method == "POST":
+        action = request.form.get("action", "")
+        if action == "create-year":
+            try:
+                year_number = int(request.form.get("year", ""))
+            except ValueError:
+                abort(400, description="Academic year must be a four-digit year.")
+            if year_number < 2000 or year_number > 2100:
+                abort(400, description="Academic year must be between 2000 and 2100.")
+            if AcademicYear.query.filter_by(year=year_number).first():
+                flash(f"Academic year {year_number} already exists.", "warning")
+            else:
+                db.session.add(
+                    AcademicYear(
+                        year=year_number,
+                        active=AcademicYear.query.filter_by(active=True).first() is None,
+                    )
+                )
+                log("Created academic year", str(year_number))
+                db.session.commit()
+                flash(f"Academic year {year_number} created.", "success")
+        elif action == "activate-year":
+            year = db.get_or_404(
+                AcademicYear, request.form.get("academic_year_id", type=int)
+            )
+            AcademicYear.query.update({AcademicYear.active: False})
+            year.active = True
+            log("Changed active academic year", str(year.year))
+            db.session.commit()
+            flash(f"Dashboard year changed to {year.year}.", "success")
+        elif action == "create-phase":
+            year = db.get_or_404(
+                AcademicYear, request.form.get("academic_year_id", type=int)
+            )
+            try:
+                phase_number = int(request.form.get("phase_number", ""))
+            except ValueError:
+                abort(400, description="Phase must be a positive number.")
+            phase_name = request.form.get("name", "").strip()
+            if phase_number < 1 or phase_number > 99 or not phase_name or len(phase_name) > 100:
+                abort(400, description="Enter a phase number from 1 to 99 and a name under 100 characters.")
+            if ProjectPhase.query.filter_by(
+                academic_year_id=year.id, phase_number=phase_number
+            ).first():
+                flash(f"Phase {phase_number} already exists for {year.year}.", "warning")
+            else:
+                db.session.add(
+                    ProjectPhase(
+                        academic_year_id=year.id,
+                        phase_number=phase_number,
+                        name=phase_name,
+                    )
+                )
+                log("Created project phase", f"{year.year} · {phase_name}")
+                db.session.commit()
+                flash(f"{year.year} · {phase_name} created.", "success")
+        elif action == "assign-teams":
+            phase = db.get_or_404(
+                ProjectPhase, request.form.get("phase_id", type=int)
+            )
+            if phase.completed:
+                abort(409, description="A completed phase cannot receive new teams.")
+            try:
+                team_ids = {int(value) for value in request.form.getlist("team_ids")}
+            except ValueError:
+                abort(400, description="Invalid team selection.")
+            teams = Team.query.filter(Team.id.in_(team_ids)).all() if team_ids else []
+            if len(teams) != len(team_ids):
+                abort(400, description="One or more selected teams do not exist.")
+            created = 0
+            for team in teams:
+                if PhaseTeamAssignment.query.filter_by(
+                    phase_id=phase.id, team_id=team.id
+                ).first():
+                    continue
+                assignment = PhaseTeamAssignment(
+                    phase=phase,
+                    team=team,
+                    project_title=team.project_title or "",
+                    abstract=team.abstract or "",
+                    problem_statement=team.problem_statement or "",
+                    objectives=team.objectives or "",
+                    technologies=team.technologies or "",
+                )
+                db.session.add(assignment)
+                created += 1
+            log("Assigned teams to project phase", f"{phase.name}: {created} teams")
+            db.session.commit()
+            flash(f"Assigned {created} team(s) to {phase.name}.", "success")
+        elif action == "assign-users":
+            assignment = db.get_or_404(
+                PhaseTeamAssignment,
+                request.form.get("phase_team_assignment_id", type=int),
+            )
+            if assignment.phase.completed:
+                abort(409, description="A completed phase cannot change its roster.")
+            role = request.form.get("role", "")
+            if role not in {"team_leader", "team_member", "coordinator", "mentor"}:
+                abort(400, description="Invalid phase assignment role.")
+            try:
+                user_ids = {int(value) for value in request.form.getlist("user_ids")}
+            except ValueError:
+                abort(400, description="Invalid user selection.")
+            users = User.query.filter(
+                User.id.in_(user_ids),
+                User.role == role,
+                User.active.is_(True),
+            ).all() if user_ids else []
+            if len(users) != len(user_ids):
+                abort(400, description="Select active accounts matching the chosen role.")
+            PhaseUserAssignment.query.filter_by(
+                phase_team_assignment_id=assignment.id, role=role
+            ).delete(synchronize_session=False)
+            for user in users:
+                db.session.add(
+                    PhaseUserAssignment(
+                        phase_team_assignment_id=assignment.id,
+                        user_id=user.id,
+                        role=role,
+                    )
+                )
+            log(
+                "Assigned users to project phase",
+                f"{assignment.team.team_code} · {assignment.phase.name} · {role}",
+            )
+            db.session.commit()
+            flash(f"Phase roster updated for {assignment.team.team_code}.", "success")
+        elif action == "complete-phase":
+            phase = db.get_or_404(
+                ProjectPhase, request.form.get("phase_id", type=int)
+            )
+            assignment_ids = [
+                assignment.id for assignment in phase.team_assignments
+            ]
+            pending_judge_review = PhaseJudgeEvaluation.query.filter(
+                PhaseJudgeEvaluation.phase_team_assignment_id.in_(assignment_ids),
+                PhaseJudgeEvaluation.finalized.is_(True),
+                PhaseJudgeEvaluation.approved.is_(False),
+            ).first() if assignment_ids else None
+            pending_mentor_review = PhaseMentorEvaluation.query.filter(
+                PhaseMentorEvaluation.phase_team_assignment_id.in_(assignment_ids),
+                PhaseMentorEvaluation.status == "Pending",
+            ).first() if assignment_ids else None
+            unfinished_admin_marks = PhaseAdminEvaluation.query.filter(
+                PhaseAdminEvaluation.phase_team_assignment_id.in_(assignment_ids),
+                PhaseAdminEvaluation.finalized.is_(False),
+            ).first() if assignment_ids else None
+            if pending_judge_review or pending_mentor_review or unfinished_admin_marks:
+                abort(
+                    409,
+                    description=(
+                        "Review all submitted phase evaluations and finalize admin "
+                        "marks before completing this phase."
+                    ),
+                )
+            phase.completed = True
+            log("Completed project phase", f"{phase.academic_year.year} · {phase.name}")
+            db.session.commit()
+            flash(f"{phase.name} is now read-only.", "success")
+        else:
+            abort(400, description="Unknown project cycle action.")
+        return redirect(url_for("main.admin_project_cycles"))
+
+    users = User.query.filter(
+        User.active.is_(True),
+        User.role.in_(("team_leader", "team_member", "coordinator", "mentor")),
+    ).order_by(User.role, User.display_name, User.username).all()
+    return render_template(
+        "admin/project_cycles.html",
+        years=AcademicYear.query.order_by(AcademicYear.year.desc()).all(),
+        phases=ProjectPhase.query.join(AcademicYear).order_by(
+            AcademicYear.year.desc(), ProjectPhase.phase_number
+        ).all(),
+        teams=Team.query.order_by(Team.team_code).all(),
+        users=users,
+        roles=("team_leader", "team_member", "coordinator", "mentor"),
+    )
+
+
 @main.route("/admin/teams/create", methods=["POST"])
 @roles_required("admin")
 def create_team():
@@ -3779,6 +4507,33 @@ def create_team():
     )
     leader.set_password(initial_password)
     db.session.add(leader)
+    db.session.flush()
+    active_year = AcademicYear.query.filter_by(active=True).first()
+    open_phase = (
+        ProjectPhase.query.filter_by(
+            academic_year_id=active_year.id, completed=False
+        ).order_by(ProjectPhase.phase_number.desc()).first()
+        if active_year else None
+    )
+    if open_phase:
+        assignment = PhaseTeamAssignment(
+            phase_id=open_phase.id,
+            team_id=team.id,
+            project_title=team.project_title or "",
+            abstract=team.abstract or "",
+            problem_statement=team.problem_statement or "",
+            objectives=team.objectives or "",
+            technologies=team.technologies or "",
+        )
+        db.session.add(assignment)
+        db.session.flush()
+        db.session.add(
+            PhaseUserAssignment(
+                phase_team_assignment_id=assignment.id,
+                user_id=leader.id,
+                role="team_leader",
+            )
+        )
     log("Created team and leader account", team_code)
     db.session.commit()
     flash(
@@ -3797,6 +4552,15 @@ def delete_team(team_id):
         domain_id=team.domain_id
     ).first():
         abort(409, description="Teams are frozen after nominations or domain results are published.")
+    if PhaseTeamAssignment.query.join(ProjectPhase).filter(
+        PhaseTeamAssignment.team_id == team.id,
+        ProjectPhase.completed.is_(True),
+    ).first():
+        flash(
+            "This team has completed phase history. Keep it and change its registration status instead.",
+            "danger",
+        )
+        return redirect(url_for("main.admin_teams"))
     if (
         Evaluation.query.filter_by(team_id=team.id).first()
         or AdminEvaluation.query.filter_by(team_id=team.id).first()
@@ -3824,6 +4588,20 @@ def delete_team(team_id):
         statement.filename
         for statement in TeamProblemStatement.query.filter_by(team_id=team.id).all()
     ]
+    phase_assignments = PhaseTeamAssignment.query.filter_by(team_id=team.id).all()
+    phase_assignment_ids = [assignment.id for assignment in phase_assignments]
+    phase_photo_filenames = [
+        photo.filename
+        for photo in PhaseProjectPhoto.query.filter(
+            PhaseProjectPhoto.phase_team_assignment_id.in_(phase_assignment_ids)
+        ).all()
+    ] if phase_assignment_ids else []
+    phase_statement_filenames = [
+        statement.filename
+        for statement in PhaseProblemStatement.query.filter(
+            PhaseProblemStatement.phase_team_assignment_id.in_(phase_assignment_ids)
+        ).all()
+    ] if phase_assignment_ids else []
     member_records = TeamMember.query.filter_by(team_id=team.id).all()
     user_ids = {
         user.id
@@ -3852,6 +4630,19 @@ def delete_team(team_id):
     ProjectVideo.query.filter_by(team_id=team.id).delete()
     TeamSubmission.query.filter_by(team_id=team.id).delete()
     TeamProblemStatement.query.filter_by(team_id=team.id).delete()
+    if phase_assignment_ids:
+        PhaseUserAssignment.query.filter(
+            PhaseUserAssignment.phase_team_assignment_id.in_(phase_assignment_ids)
+        ).delete(synchronize_session=False)
+        PhaseProjectPhoto.query.filter(
+            PhaseProjectPhoto.phase_team_assignment_id.in_(phase_assignment_ids)
+        ).delete(synchronize_session=False)
+        PhaseProblemStatement.query.filter(
+            PhaseProblemStatement.phase_team_assignment_id.in_(phase_assignment_ids)
+        ).delete(synchronize_session=False)
+        PhaseTeamAssignment.query.filter(
+            PhaseTeamAssignment.id.in_(phase_assignment_ids)
+        ).delete(synchronize_session=False)
     Nomination.query.filter_by(team_id=team.id).delete()
     team_code = team.team_code
     db.session.delete(team)
@@ -3878,6 +4669,15 @@ def delete_team(team_id):
             path = os.path.join(problem_statement_directory, filename)
             if os.path.isfile(path):
                 os.remove(path)
+    for folder, filenames in (
+        ("prototype-photos", phase_photo_filenames),
+        ("phase-problem-statements", phase_statement_filenames),
+    ):
+        for filename in filenames:
+            if os.path.basename(filename) == filename:
+                path = os.path.join(current_app.config["UPLOAD_FOLDER"], folder, filename)
+                if os.path.isfile(path):
+                    os.remove(path)
     flash(f"Team {team_code} and its team accounts were deleted.", "success")
     return redirect(url_for("main.admin_teams"))
 
@@ -4212,9 +5012,12 @@ def team_dashboard():
     if not team:
         abort(403)
     final_results_available = public_leaderboard_published()
+    phase_assignments_by_team = visible_phase_assignments_by_team(current_user)
     return render_template(
         "team/dashboard.html",
         team=team,
+        phase_assignments_by_team=phase_assignments_by_team,
+        team_phase_assignments=phase_assignments_by_team.get(team.id, []),
         certificates=certificates_for_user(current_user),
         videos=ProjectVideo.query.filter_by(team_id=team.id)
         .order_by(ProjectVideo.uploaded_at.desc()).all(),
@@ -4284,6 +5087,33 @@ def register_team_member():
     if published_results():
         abort(409, description="Team membership is frozen after nominations are published.")
 
+    phase_assignment_id = request.form.get("phase_team_assignment_id", type=int)
+    if phase_assignment_id:
+        phase_assignment = phase_assignment_for_user(
+            phase_assignment_id, current_user, {"team_leader"}
+        )
+    else:
+        active_year = AcademicYear.query.filter_by(active=True).first()
+        active_phase = (
+            ProjectPhase.query.filter_by(academic_year_id=active_year.id)
+            .filter_by(completed=False)
+            .order_by(ProjectPhase.phase_number.desc())
+            .first()
+            if active_year else None
+        )
+        phase_assignment = (
+            PhaseTeamAssignment.query.filter_by(
+                phase_id=active_phase.id, team_id=team.id
+            ).first()
+            if active_phase else None
+        )
+    if (
+        not phase_assignment
+        or phase_assignment.team_id != team.id
+        or phase_assignment.phase.completed
+    ):
+        abort(409, description="Select an open phase assigned to this team.")
+
     full_name = request.form.get("full_name", "").strip()
     prn = request.form.get("prn", "").strip().upper()
     roll_number = request.form.get("roll_number", "").strip()
@@ -4336,11 +5166,23 @@ def register_team_member():
         user=account,
     )
     db.session.add(member)
+    db.session.flush()
+    db.session.add(
+        PhaseUserAssignment(
+            phase_team_assignment_id=phase_assignment.id,
+            user_id=account.id,
+            role="team_member",
+        )
+    )
     log("Registered a team member", team.team_code)
     db.session.commit()
     return render_template(
         "team/dashboard.html",
         team=team,
+        phase_assignments_by_team=visible_phase_assignments_by_team(current_user),
+        team_phase_assignments=visible_phase_assignments_by_team(current_user).get(
+            team.id, []
+        ),
         certificates=certificates_for_user(current_user),
         videos=ProjectVideo.query.filter_by(team_id=team.id)
         .order_by(ProjectVideo.uploaded_at.desc()).all(),
@@ -4514,9 +5356,14 @@ def upload_team_problem_statement(team_id):
     elif os.path.splitext(original_name)[1].lower() != ".pdf":
         flash("Problem statements must be uploaded as PDF files.", "danger")
     else:
-        contents = upload.stream.read(TEAM_PROBLEM_STATEMENT_MAX_BYTES + 1)
-        if len(contents) > TEAM_PROBLEM_STATEMENT_MAX_BYTES:
-            flash("Problem statement PDFs cannot exceed 25 MB.", "danger")
+        max_bytes = current_app.config["PROJECT_SHARED_MEDIA_MAX_BYTES"]
+        contents = upload.stream.read(max_bytes + 1)
+        if len(contents) > max_bytes:
+            flash(
+                "Problem statement PDFs cannot exceed "
+                f"{max_bytes / (1024 * 1024):g} MB.",
+                "danger",
+            )
         elif not contents:
             flash("The selected PDF is empty.", "danger")
         elif b"%PDF-" not in contents[:1024]:
@@ -4563,7 +5410,19 @@ def upload_team_problem_statement(team_id):
                     f"{team.team_code}: {original_name}",
                 )
                 db.session.commit()
-                if previous_filename and os.path.basename(previous_filename) == previous_filename:
+                retained_by_phase = (
+                    PhaseProblemStatement.query.filter_by(
+                        filename=previous_filename,
+                        storage_folder="problem-statements",
+                    ).first()
+                    if previous_filename
+                    else None
+                )
+                if (
+                    previous_filename
+                    and not retained_by_phase
+                    and os.path.basename(previous_filename) == previous_filename
+                ):
                     previous_path = os.path.join(statement_directory, previous_filename)
                     if os.path.isfile(previous_path):
                         os.remove(previous_path)
@@ -4596,7 +5455,11 @@ def delete_team_problem_statement(statement_id):
     )
     db.session.commit()
 
-    if os.path.basename(filename) == filename:
+    retained_by_phase = PhaseProblemStatement.query.filter_by(
+        filename=filename,
+        storage_folder="problem-statements",
+    ).first()
+    if not retained_by_phase and os.path.basename(filename) == filename:
         path = os.path.join(
             current_app.config["UPLOAD_FOLDER"],
             "problem-statements",
@@ -4634,10 +5497,12 @@ def member_dashboard():
     if not team:
         abort(403)
     final_results_available = public_leaderboard_published()
+    phase_assignments_by_team = visible_phase_assignments_by_team(current_user)
     return render_template(
         "generic/dashboard.html",
         heading="Team Member Dashboard",
         team=team,
+        phase_assignments_by_team=phase_assignments_by_team,
         member=current_user.member_record,
         certificates=certificates_for_user(current_user),
         videos=ProjectVideo.query.filter_by(team_id=team.id).all(),
@@ -4652,6 +5517,508 @@ def member_dashboard():
         attendance=Attendance.query.filter_by(
             member_id=current_user.member_record.id
         ).order_by(Attendance.event_date.desc()).all() if current_user.member_record else [],
+    )
+
+
+@main.route("/projects")
+@login_required
+def phase_projects():
+    if current_user.role == "judge":
+        abort(403)
+    assignments = phase_user_assignments(current_user)
+    year, phase = selected_project_phase(
+        request.args.get("year_id", type=int),
+        request.args.get("phase_id", type=int),
+    )
+    if phase:
+        assignments = [
+            item for item in assignments if item.phase_id == phase.id
+        ]
+    selected_id = request.args.get("assignment_id", type=int)
+    selected_assignment = None
+    if selected_id is not None:
+        selected_assignment = phase_assignment_for_user(
+            selected_id, current_user
+        )
+        if selected_assignment not in assignments:
+            assignments.append(selected_assignment)
+    return render_template(
+        "team/phase_projects.html",
+        assignments=assignments,
+        selected_assignment=selected_assignment,
+        years=AcademicYear.query.order_by(AcademicYear.year.desc()).all(),
+        selected_year=year,
+        selected_phase=phase,
+        phases=year.phases if year else [],
+        selected_assignment_read_only=(
+            phase_is_read_only(selected_assignment.phase)
+            if selected_assignment else False
+        ),
+    )
+
+
+@main.route("/projects/<int:assignment_id>/evaluation", methods=["GET", "POST"])
+@login_required
+def phase_evaluation(assignment_id):
+    assignment = db.get_or_404(PhaseTeamAssignment, assignment_id)
+    if current_user.role == "judge":
+        if not JudgeAssignment.query.filter_by(
+            judge_id=current_user.id, team_id=assignment.team_id
+        ).first():
+            abort(404)
+    else:
+        phase_assignment_for_user(assignment.id, current_user)
+
+    if request.method == "POST":
+        if current_user.role not in {"admin", "mentor", "judge"}:
+            abort(403)
+        if phase_is_read_only(assignment.phase):
+            abort(409, description="Completed phase evaluations are read-only.")
+
+        action = request.form.get("action", "")
+        if current_user.role == "mentor" and action == "submit-mentor":
+            admin_score = PhaseAdminEvaluation.query.filter_by(
+                phase_team_assignment_id=assignment.id, finalized=True
+            ).first()
+            if admin_score:
+                abort(409, description="The admin has finalized this phase's 40-mark evaluation.")
+            values = parse_scores({
+                "development": 10,
+                "teamwork": 10,
+                "documentation": 8,
+                "discipline": 6,
+                "feasibility": 6,
+            })
+            proposal = PhaseMentorEvaluation.query.filter_by(
+                phase_team_assignment_id=assignment.id,
+                mentor_id=current_user.id,
+            ).first()
+            if proposal is None:
+                proposal = PhaseMentorEvaluation(
+                    phase_team_assignment_id=assignment.id,
+                    mentor_id=current_user.id,
+                )
+                db.session.add(proposal)
+            for field, score in values.items():
+                setattr(proposal, field, score)
+            proposal.total = sum(values.values())
+            proposal.status = "Pending"
+            proposal.submitted_at = datetime.utcnow()
+            proposal.reviewed_at = None
+            proposal.reviewed_by = None
+            log(
+                "Submitted phase mentor score proposal",
+                f"{assignment.team.team_code} · {assignment.phase.name}",
+            )
+            db.session.commit()
+            flash("Your 40-mark proposal was sent to the admin for approval.", "success")
+            return redirect(url_for("main.phase_evaluation", assignment_id=assignment.id))
+
+        if current_user.role == "judge" and action == "submit-judge":
+            existing_evaluation = PhaseJudgeEvaluation.query.filter_by(
+                phase_team_assignment_id=assignment.id,
+                judge_id=current_user.id,
+            ).first()
+            if existing_evaluation and existing_evaluation.approved:
+                abort(409, description="This phase evaluation has been approved and is locked.")
+            if existing_evaluation and existing_evaluation.finalized:
+                abort(409, description="This phase evaluation is awaiting admin approval.")
+            values = parse_scores({
+                "problem": 8,
+                "innovation": 10,
+                "implementation": 12,
+                "prototype": 15,
+                "impact": 5,
+                "presentation": 5,
+                "qa": 5,
+            })
+            evaluation = existing_evaluation
+            if evaluation is None:
+                evaluation = PhaseJudgeEvaluation(
+                    phase_team_assignment_id=assignment.id,
+                    judge_id=current_user.id,
+                )
+                db.session.add(evaluation)
+            for field, score in values.items():
+                setattr(evaluation, field, score)
+            evaluation.total = sum(values.values())
+            evaluation.finalized = True
+            evaluation.approved = False
+            evaluation.approved_by = None
+            evaluation.approved_at = None
+            evaluation.submitted_at = datetime.utcnow()
+            log(
+                "Submitted phase judge evaluation",
+                f"{assignment.team.team_code} · {assignment.phase.name}",
+            )
+            db.session.commit()
+            flash("Judge marks submitted for admin approval.", "success")
+            return redirect(url_for("main.phase_evaluation", assignment_id=assignment.id))
+
+        if current_user.role == "admin":
+            if action in {"approve-judge", "return-judge"}:
+                evaluation = PhaseJudgeEvaluation.query.filter_by(
+                    id=request.form.get("evaluation_id", type=int),
+                    phase_team_assignment_id=assignment.id,
+                ).first_or_404()
+                if not evaluation.finalized or evaluation.approved:
+                    abort(409, description="Only unapproved submitted judge marks can be reviewed.")
+                if action == "approve-judge":
+                    evaluation.approved = True
+                    evaluation.approved_by = current_user.id
+                    evaluation.approved_at = datetime.utcnow()
+                    notification_text = "Your judge marks have been approved."
+                    log(
+                        "Approved phase judge evaluation",
+                        f"{assignment.team.team_code} · {assignment.phase.name}",
+                    )
+                else:
+                    evaluation.finalized = False
+                    evaluation.approved = False
+                    evaluation.approved_by = None
+                    evaluation.approved_at = None
+                    notification_text = "Your judge marks were returned for correction."
+                    log(
+                        "Returned phase judge evaluation",
+                        f"{assignment.team.team_code} · {assignment.phase.name}",
+                    )
+                db.session.add(UserNotification(
+                    user_id=evaluation.judge_id,
+                    title="Phase judge evaluation reviewed",
+                    body=notification_text,
+                ))
+                if action == "approve-judge":
+                    staff_assignments = PhaseUserAssignment.query.filter(
+                        PhaseUserAssignment.phase_team_assignment_id == assignment.id,
+                        PhaseUserAssignment.role.in_(("mentor", "coordinator")),
+                    ).all()
+                    for phase_user in staff_assignments:
+                        db.session.add(UserNotification(
+                            user_id=phase_user.user_id,
+                            title="Approved judge marks are available",
+                            body=(
+                                f"Approved judge marks for {assignment.team.team_code} "
+                                f"({assignment.phase.academic_year.year} · "
+                                f"{assignment.phase.name}) are now available."
+                            ),
+                        ))
+                db.session.commit()
+                flash("Judge evaluation reviewed.", "success")
+                return redirect(url_for("main.phase_evaluation", assignment_id=assignment.id))
+
+            if action == "save-admin":
+                values = parse_scores({
+                    "development": 10,
+                    "teamwork": 10,
+                    "documentation": 8,
+                    "discipline": 6,
+                    "feasibility": 6,
+                })
+                evaluation = PhaseAdminEvaluation.query.filter_by(
+                    phase_team_assignment_id=assignment.id
+                ).first()
+                if evaluation is None:
+                    evaluation = PhaseAdminEvaluation(
+                        phase_team_assignment_id=assignment.id
+                    )
+                    db.session.add(evaluation)
+                for field, score in values.items():
+                    setattr(evaluation, field, score)
+                evaluation.total = sum(values.values())
+                evaluation.finalized = True
+
+                proposal_id = request.form.get("mentor_evaluation_id", type=int)
+                proposal = None
+                if proposal_id:
+                    proposal = PhaseMentorEvaluation.query.filter_by(
+                        id=proposal_id,
+                        phase_team_assignment_id=assignment.id,
+                        status="Pending",
+                    ).first_or_404()
+                    proposal.status = "Approved"
+                    proposal.reviewed_by = current_user.id
+                    proposal.reviewed_at = datetime.utcnow()
+                    db.session.add(UserNotification(
+                        user_id=proposal.mentor_id,
+                        title="Your 40-mark proposal was reviewed",
+                        body=(
+                            f"The admin approved the final score of "
+                            f"{evaluation.total:.1f}/40 for {assignment.team.team_code} "
+                            f"({assignment.phase.academic_year.year} · {assignment.phase.name})."
+                        ),
+                    ))
+                log(
+                    "Finalized phase admin evaluation",
+                    f"{assignment.team.team_code} · {assignment.phase.name}: "
+                    f"{evaluation.total:.1f}/40",
+                )
+                for phase_user in PhaseUserAssignment.query.filter(
+                    PhaseUserAssignment.phase_team_assignment_id == assignment.id,
+                    PhaseUserAssignment.role.in_(
+                        ("team_leader", "team_member", "mentor", "coordinator")
+                    ),
+                ).all():
+                    db.session.add(UserNotification(
+                        user_id=phase_user.user_id,
+                        title="Approved admin marks are available",
+                        body=(
+                            f"Approved admin marks for {assignment.team.team_code} "
+                            f"({assignment.phase.academic_year.year} · "
+                            f"{assignment.phase.name}) are now available."
+                        ),
+                    ))
+                db.session.commit()
+                flash("Admin 40-mark evaluation saved and approved.", "success")
+                return redirect(url_for("main.phase_evaluation", assignment_id=assignment.id))
+
+        abort(403)
+
+    own_judge_evaluation = PhaseJudgeEvaluation.query.filter_by(
+        phase_team_assignment_id=assignment.id,
+        judge_id=current_user.id,
+    ).first() if current_user.role == "judge" else None
+    own_mentor_evaluation = PhaseMentorEvaluation.query.filter_by(
+        phase_team_assignment_id=assignment.id,
+        mentor_id=current_user.id,
+    ).first() if current_user.role == "mentor" else None
+    return render_template(
+        "team/phase_evaluation.html",
+        assignment=assignment,
+        score_details=approved_team_score_details(
+            assignment.team, assignment.phase_id
+        ),
+        judge_evaluations=PhaseJudgeEvaluation.query.filter_by(
+            phase_team_assignment_id=assignment.id
+        ).order_by(PhaseJudgeEvaluation.judge_id).all()
+        if current_user.role == "admin" else [],
+        mentor_evaluations=PhaseMentorEvaluation.query.filter_by(
+            phase_team_assignment_id=assignment.id
+        ).order_by(PhaseMentorEvaluation.submitted_at.desc()).all()
+        if current_user.role in {"admin", "coordinator"} else [],
+        own_judge_evaluation=own_judge_evaluation,
+        own_mentor_evaluation=own_mentor_evaluation,
+        admin_evaluation=PhaseAdminEvaluation.query.filter_by(
+            phase_team_assignment_id=assignment.id
+        ).first(),
+        read_only=phase_is_read_only(assignment.phase),
+    )
+
+
+@main.route("/projects/<int:assignment_id>/details", methods=["POST"])
+@login_required
+def update_phase_project(assignment_id):
+    if current_user.role not in {"admin", "team_leader", "team_member"}:
+        abort(403)
+    assignment = phase_assignment_for_user(
+        assignment_id, current_user, {"team_leader", "team_member"}
+    )
+    if phase_is_read_only(assignment.phase):
+        abort(409, description="Completed phase project details are read-only.")
+    project_title = request.form.get("project_title", "").strip()
+    if len(project_title) > 200:
+        abort(400, description="Project title cannot exceed 200 characters.")
+    assignment.project_title = project_title
+    for field in ("abstract", "problem_statement", "objectives", "technologies"):
+        setattr(
+            assignment,
+            field,
+            str(sanitize_rich_text(request.form.get(field, ""))),
+        )
+    log(
+        "Updated phase project details",
+        f"{assignment.team.team_code} · "
+        f"{assignment.phase.academic_year.year} · {assignment.phase.name}",
+    )
+    db.session.commit()
+    flash("Project details saved for this year and phase.", "success")
+    return redirect(url_for("main.phase_projects", assignment_id=assignment.id))
+
+
+@main.route("/projects/<int:assignment_id>/photos", methods=["POST"])
+@login_required
+def upload_phase_project_photo(assignment_id):
+    if current_user.role not in {"admin", "team_leader", "team_member"}:
+        abort(403)
+    assignment = phase_assignment_for_user(
+        assignment_id, current_user, {"team_leader", "team_member"}
+    )
+    if phase_is_read_only(assignment.phase):
+        abort(409, description="Completed phase project files are read-only.")
+    photo = request.files.get("photo")
+    if not photo or not photo.filename:
+        abort(400, description="Choose a prototype photo to upload.")
+    max_bytes = current_app.config["PROJECT_SHARED_MEDIA_MAX_BYTES"]
+    if not validate_image_upload(photo, max_bytes=max_bytes):
+        abort(
+            400,
+            description=(
+                "Photos must be valid PNG, JPEG, or WebP images no larger than "
+                f"{max_bytes / (1024 * 1024):g} MB."
+            ),
+        )
+    extension = os.path.splitext(secure_filename(photo.filename))[1].lower()
+    filename = f"{uuid.uuid4().hex}{extension}"
+    directory = os.path.join(
+        current_app.config["UPLOAD_FOLDER"], "prototype-photos"
+    )
+    os.makedirs(directory, exist_ok=True)
+    photo.save(os.path.join(directory, filename))
+    db.session.add(
+        PhaseProjectPhoto(
+            phase_team_assignment_id=assignment.id,
+            filename=filename,
+            original_name=os.path.basename(photo.filename.replace("\\", "/"))[:255],
+            uploaded_by=current_user.id,
+        )
+    )
+    log(
+        "Uploaded phase prototype photo",
+        f"{assignment.team.team_code} · {assignment.phase.name}",
+    )
+    db.session.commit()
+    flash("Prototype photo uploaded for this phase.", "success")
+    return redirect(url_for("main.phase_projects", assignment_id=assignment.id))
+
+
+@main.route("/projects/<int:assignment_id>/problem-statements", methods=["POST"])
+@login_required
+def upload_phase_problem_statement(assignment_id):
+    if current_user.role not in {
+        "admin", "team_leader", "mentor", "coordinator"
+    }:
+        abort(403)
+    assignment = phase_assignment_for_user(assignment_id, current_user)
+    if phase_is_read_only(assignment.phase):
+        abort(409, description="Completed phase project files are read-only.")
+    replace_id = request.form.get("replace_statement_id", type=int)
+    statement = None
+    if replace_id:
+        if current_user.role == "team_leader":
+            abort(403)
+        statement = PhaseProblemStatement.query.filter_by(
+            id=replace_id,
+            phase_team_assignment_id=assignment.id,
+        ).first_or_404()
+    elif current_user.role == "team_leader" and assignment.problem_statement_files:
+        abort(409, description="Team leaders cannot replace an uploaded PDF.")
+    upload = request.files.get("file")
+    if not upload or not upload.filename:
+        abort(400, description="Choose a problem statement PDF.")
+    original_name = os.path.basename(upload.filename.replace("\\", "/")).strip()
+    if not original_name.lower().endswith(".pdf"):
+        abort(400, description="Problem statements must be PDF files.")
+    max_bytes = current_app.config["PROJECT_SHARED_MEDIA_MAX_BYTES"]
+    upload.stream.seek(0, os.SEEK_END)
+    if upload.stream.tell() > max_bytes:
+        abort(
+            400,
+            description=(
+                "Problem statement PDFs cannot exceed "
+                f"{max_bytes / (1024 * 1024):g} MB."
+            ),
+        )
+    upload.stream.seek(0)
+    if not upload.stream.read(8).startswith(b"%PDF-"):
+        abort(400, description="The uploaded file is not a valid PDF.")
+    upload.stream.seek(0)
+    filename = f"{uuid.uuid4().hex}.pdf"
+    directory = os.path.join(
+        current_app.config["UPLOAD_FOLDER"], "phase-problem-statements"
+    )
+    os.makedirs(directory, exist_ok=True)
+    upload.save(os.path.join(directory, filename))
+    previous_filename = None
+    if statement:
+        previous_filename = statement.filename
+        statement.filename = filename
+        statement.original_name = original_name[:255]
+        statement.uploaded_by = current_user.id
+        statement.storage_folder = "phase-problem-statements"
+    else:
+        db.session.add(PhaseProblemStatement(
+            phase_team_assignment_id=assignment.id,
+            filename=filename,
+            original_name=original_name[:255],
+            uploaded_by=current_user.id,
+        ))
+    log(
+        "Replaced phase problem statement" if statement else "Uploaded phase problem statement",
+        f"{assignment.team.team_code} · {assignment.phase.name}",
+    )
+    db.session.commit()
+    if previous_filename and not PhaseProblemStatement.query.filter_by(
+        filename=previous_filename, storage_folder="phase-problem-statements"
+    ).first():
+        previous_path = os.path.join(directory, previous_filename)
+        if os.path.isfile(previous_path):
+            os.remove(previous_path)
+    flash(
+        "Problem statement PDF replaced for this phase."
+        if statement else "Problem statement PDF uploaded for this phase.",
+        "success",
+    )
+    return redirect(url_for("main.phase_projects", assignment_id=assignment.id))
+
+
+@main.route(
+    "/projects/<int:assignment_id>/problem-statements/<int:statement_id>/delete",
+    methods=["POST"],
+)
+@login_required
+def delete_phase_problem_statement(assignment_id, statement_id):
+    if current_user.role not in {
+        "admin", "team_leader", "mentor", "coordinator"
+    }:
+        abort(403)
+    assignment = phase_assignment_for_user(assignment_id, current_user)
+    if phase_is_read_only(assignment.phase):
+        abort(409, description="Completed phase project files are read-only.")
+    statement = PhaseProblemStatement.query.filter_by(
+        id=statement_id,
+        phase_team_assignment_id=assignment.id,
+    ).first_or_404()
+    filename = statement.filename
+    storage_folder = statement.storage_folder
+    db.session.delete(statement)
+    log(
+        "Deleted phase problem statement",
+        f"{assignment.team.team_code} · {assignment.phase.name}: "
+        f"{statement.original_name}",
+    )
+    db.session.commit()
+    if storage_folder == "phase-problem-statements" and not PhaseProblemStatement.query.filter_by(
+        filename=filename, storage_folder=storage_folder
+    ).first():
+        path = os.path.join(
+            current_app.config["UPLOAD_FOLDER"], storage_folder, filename
+        )
+        if os.path.isfile(path):
+            os.remove(path)
+    flash("Problem statement PDF deleted for this phase.", "success")
+    return redirect(url_for("main.phase_projects", assignment_id=assignment.id))
+
+
+@main.route("/project-photos/<int:photo_id>")
+def public_phase_project_photo(photo_id):
+    photo = db.get_or_404(PhaseProjectPhoto, photo_id)
+    return send_from_directory(
+        os.path.join(current_app.config["UPLOAD_FOLDER"], "prototype-photos"),
+        photo.filename,
+    )
+
+
+@main.route("/project-problem-statements/<int:statement_id>")
+def public_phase_problem_statement(statement_id):
+    statement = db.get_or_404(PhaseProblemStatement, statement_id)
+    if statement.storage_folder not in {
+        "phase-problem-statements", "problem-statements"
+    }:
+        abort(404)
+    return send_from_directory(
+        os.path.join(current_app.config["UPLOAD_FOLDER"], statement.storage_folder),
+        statement.filename,
+        as_attachment=True,
+        download_name=secure_filename(statement.original_name) or "problem-statement.pdf",
     )
 
 
@@ -5766,7 +7133,12 @@ def update_member_profile():
 def simple_dashboard(role):
     allowed = {"Mentor":"mentor", "Coordinator":"coordinator"}
     if allowed.get(role) != current_user.role: abort(403)
-    teams = assigned_teams_for_user(current_user)
+    phase_assignments_by_team = visible_phase_assignments_by_team(current_user)
+    teams = [
+        db.session.get(Team, team_id)
+        for team_id in phase_assignments_by_team
+        if db.session.get(Team, team_id) is not None
+    ]
     domains = sorted(
         {team.domain for team in teams if team.domain},
         key=lambda domain: domain.id,
@@ -5779,6 +7151,7 @@ def simple_dashboard(role):
         "generic/dashboard.html",
         heading=f"{role} Dashboard",
         teams=teams,
+        phase_assignments_by_team=phase_assignments_by_team,
         team_count=len(teams),
         member_count=sum(len(team.members) for team in teams),
         video_count=sum(
@@ -5921,10 +7294,37 @@ def judge_dashboard():
     submitted_count = sum(
         1 for evaluation in evaluations.values() if evaluation.finalized
     )
+    selected_year, selected_phase = selected_project_phase(
+        request.args.get("year_id", type=int),
+        request.args.get("phase_id", type=int),
+    )
+    phase_assignments = []
+    phase_evaluations = {}
+    if selected_phase:
+        assigned_team_ids = [item.team_id for item in assignments]
+        if assigned_team_ids:
+            phase_assignments = PhaseTeamAssignment.query.filter(
+                PhaseTeamAssignment.phase_id == selected_phase.id,
+                PhaseTeamAssignment.team_id.in_(assigned_team_ids),
+            ).join(Team).order_by(Team.team_code).all()
+            phase_evaluations = {
+                item.phase_team_assignment_id: item
+                for item in PhaseJudgeEvaluation.query.filter(
+                    PhaseJudgeEvaluation.phase_team_assignment_id.in_(
+                        [item.id for item in phase_assignments]
+                    ),
+                    PhaseJudgeEvaluation.judge_id == current_user.id,
+                ).all()
+            }
     return render_template(
         "judge/dashboard.html",
         assignments=assignments,
         evaluations=evaluations,
+        phase_assignments=phase_assignments,
+        phase_evaluations=phase_evaluations,
+        academic_years=AcademicYear.query.order_by(AcademicYear.year.desc()).all(),
+        selected_year=selected_year,
+        selected_phase=selected_phase,
         evaluated_count=evaluated_count,
         pending_count=pending_count,
         remaining_count=len(assignments) - submitted_count,

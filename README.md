@@ -20,6 +20,8 @@ Flask + SQLAlchemy exhibition management application starter with:
 - Judge evaluation (60 marks)
 - Admin evaluation (40 marks)
 - Mentor-proposed 40-mark evaluations with admin review, score adjustment and final approval; coordinators can view scores
+- Academic-year and phase workspaces with phase-specific rosters, project files, photos, and evaluation marks
+- Public project gallery filtered by academic year and phase, with team/domain counts and no participant contact details or marks
 - Club-wide and team-project tasks with role/account targeting, reference files, assignee document/code submissions, per-assignee status and private file downloads
 - Admins can create club or project tasks; team leaders and assigned mentors/coordinators can assign work within their projects
 - Task assignments create detailed in-app notifications, project group-chat announcements, and optional SMTP email and MSG91 SMS notifications
@@ -50,6 +52,8 @@ pip install -r requirements.txt
 Copy `.env.example` to `.env`. `run.py` loads the file automatically. For local first run, SQLite works without setup.
 For MySQL, create a database named `future_tech_innovision`, set DATABASE_URL in `.env`, e.g.
 `mysql+pymysql://root:YOUR_PASSWORD@localhost/future_tech_innovision`
+
+Shared project PDFs and prototype photos are limited to 1.5 MB per file by default. To change the limit when requested, set `PROJECT_SHARED_MEDIA_MAX_BYTES` in `.env` to the desired byte count (the default is `1572864`). This limit does not affect videos, chat/task attachments, or PPT/Word submissions.
 
 Load environment variables before running (PowerShell):
 ```powershell
@@ -109,6 +113,14 @@ Judges submit their marks for admin approval; admins can approve, adjust, return
 Team members can edit the shared project title, abstract, problem statement, objectives, and technologies from their dashboard; team identity and leader details remain leader-managed. Admins can edit or delete a team's admin 40-mark evaluation until nominations are published.
 
 Admins, assigned mentors and coordinators, and team leaders can upload team-scoped problem statement PDFs (up to 25 MB) from the team dashboard or team details. Team leaders can upload only when no PDF exists, and can delete existing PDFs but cannot replace them. Admins, assigned mentors, and coordinators can replace or delete PDFs. Team members, team leaders, and assigned staff can view and download the shared PDFs; all actions are restricted to users with access to that team.
+
+## Academic years, phases, and public projects
+
+Admins can create academic years and phases from **Manage years & phases**, set the active dashboard year, assign existing groups to a phase, and manage its leader, member, mentor, and coordinator roster. A group's ID remains the same across years, while its roster, project text, problem-statement PDFs, prototype photos, and marks are stored separately for each phase. Existing project details, PDFs, role assignments, and evaluations are initially mapped to **2026 · Phase 1**. Completed phases become view/download-only.
+
+Team members and leaders select a year and phase in **Year & phase project work**. Previous years and completed phases are read-only for project updates and files; student access to that history requires an explicit roster assignment to that specific phase/team, so changing teams in a later phase does not grant access to another team's older project. Mentors and coordinators can view their assigned phase work; coordinators have no edit controls. Judges select the year and phase on their dashboard and submit a separate 60-mark evaluation for each phase. Admins review and approve judge marks, and enter/finalize the phase's 40-mark score (or approve a mentor proposal while finalizing it). Approved marks and question-level breakdowns are visible to staff; leaders and members see only the approved total out of 100. The admin dashboard links to pending phase reviews.
+
+The public home page, **Projects** gallery, and domain pages can be filtered by year and phase. They show project updates, problem statements, group member counts, and prototype photos, but do not expose participant names, IDs, contact details, or marks. Uploaded phase photos and PDFs are included in the admin backup alongside CSV exports for each phase's question-level marks and approved 100-mark totals.
 
 Admins can open **Data & backups** to download a ZIP containing a SQLite database snapshot when SQLite is configured, CSV exports for application tables, the database schema, question-by-question evaluation marks, an approved 100-mark evaluation sheet per team, and uploaded files. The 100-mark sheet uses the average of approved judge evaluations (60 marks) and finalized admin evaluations (40 marks); incomplete totals remain blank and are labeled with their approval status. Password hashes are redacted from the user CSV, but remain in the database snapshot; protect the downloaded archive as sensitive data. Technical-domain cards open a domain roster with team projects, leaders, and members. Detailed contact, staff assignment, and evaluation data is available only to admins.
 

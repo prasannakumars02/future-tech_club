@@ -1,0 +1,105 @@
+{% extends 'base.html' %}
+{% block title %}Year & phase projects{% endblock %}
+{% block content %}
+<div class="dashboard-intro">
+  <div><div class="dashboard-kicker">PROJECT WORKSPACES</div><h2>Year & phase projects</h2><p>Select an assigned year and phase. Previous phases are read-only and visible only to participants recorded on that phase's roster.</p></div>
+  <a class="btn btn-outline-primary" href="{{ url_for('main.public_projects') }}">Public project gallery</a>
+</div>
+<section class="surface-card mb-4">
+  <form method="get" class="row align-items-end g-3 mb-4">
+    <div class="col-sm-5"><label class="form-label" for="work-year">Academic year</label><select class="form-select" id="work-year" name="year_id">{% for year in years %}<option value="{{ year.id }}" {% if selected_year and year.id == selected_year.id %}selected{% endif %}>{{ year.year }}</option>{% endfor %}</select></div>
+    <div class="col-sm-5"><label class="form-label" for="work-phase">Phase</label><select class="form-select" id="work-phase" name="phase_id">{% for phase in phases %}<option value="{{ phase.id }}" {% if selected_phase and phase.id == selected_phase.id %}selected{% endif %}>{{ phase.name }}{% if phase.completed %} · Read-only{% endif %}</option>{% endfor %}</select></div>
+    <div class="col-sm-2"><button class="btn btn-primary w-100">Show</button></div>
+  </form>
+  {% if assignments %}
+  <h3>Your assigned workspaces</h3>
+  <div class="row g-2">
+    {% for assignment in assignments %}
+    <div class="col-md-6 col-xl-4">
+      <div class="team-card">
+        <a class="d-block text-decoration-none mb-3" href="{{ url_for('main.phase_projects', assignment_id=assignment.id, year_id=selected_year.id if selected_year else None, phase_id=assignment.phase_id) }}">
+          <div class="team-code">{{ assignment.phase.academic_year.year }} · {{ assignment.phase.name }}</div>
+          <h4>{{ assignment.team.team_code }} · {{ assignment.team.name }}</h4>
+          <span class="info-chip">{{ 'Previous phase · read-only' if assignment.phase.completed or not assignment.phase.academic_year.active else 'Project work open' }}</span>
+        </a>
+        <a class="btn btn-sm btn-outline-primary" href="{{ url_for('main.phase_evaluation', assignment_id=assignment.id) }}">Evaluation</a>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}<p class="muted mb-0">No workspace is assigned for the selected year and phase.</p>{% endif %}
+</section>
+{% if selected_assignment %}
+{% set assignment = selected_assignment %}
+{% set phase_read_only = selected_assignment_read_only %}
+{% set read_only = phase_read_only or current_user.role not in ['admin','team_leader','team_member'] %}
+{% set member_count = assignment.user_assignments|selectattr('role','equalto','team_member')|list|length %}
+<section class="surface-card mb-4">
+  <div class="d-flex flex-wrap justify-content-between align-items-start gap-3">
+    <div><div class="dashboard-kicker">{{ assignment.phase.academic_year.year }} · {{ assignment.phase.name }}</div><h3>{{ assignment.team.team_code }} · {{ assignment.team.name }}</h3><span class="info-chip">{{ member_count }} assigned member{{ '' if member_count == 1 else 's' }}</span></div>
+    <div class="d-flex flex-wrap gap-2"><span class="badge text-bg-{{ 'secondary' if phase_read_only else 'success' }}">{{ 'Previous phase · read-only' if phase_read_only else 'Project work open' }}</span><a class="btn btn-sm btn-outline-primary" href="{{ url_for('main.phase_evaluation', assignment_id=assignment.id) }}">Evaluation</a></div>
+  </div>
+</section>
+<section class="surface-card mb-4">
+  <h3>Project details</h3>
+  {% if not read_only %}
+  <form method="post" action="{{ url_for('main.update_phase_project', assignment_id=assignment.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label class="form-label" for="cycle-project-title">Project title</label><input id="cycle-project-title" class="form-control mb-3" name="project_title" maxlength="200" value="{{ assignment.project_title }}">
+    {% for field,label in [('abstract','Project update / abstract'),('problem_statement','Problem statement'),('objectives','Objectives'),('technologies','Technologies used')] %}
+    <label class="form-label" for="cycle-{{ field }}">{{ label }}</label><textarea class="form-control mb-3" id="cycle-{{ field }}" name="{{ field }}" rows="4">{{ assignment|attr(field) or '' }}</textarea>
+    {% endfor %}
+    <button class="btn btn-primary">Save this phase</button>
+  </form>
+  {% else %}
+  <h4>{{ assignment.project_title or 'Project pending' }}</h4>
+  {% if assignment.abstract %}<h5>Project update</h5><div class="project-copy">{{ assignment.abstract|rich_text }}</div>{% endif %}
+  {% if assignment.problem_statement %}<h5 class="mt-3">Problem statement</h5><div class="project-copy">{{ assignment.problem_statement|rich_text }}</div>{% endif %}
+  {% if assignment.objectives %}<h5 class="mt-3">Objectives</h5><div class="project-copy">{{ assignment.objectives|rich_text }}</div>{% endif %}
+  {% if assignment.technologies %}<h5 class="mt-3">Technologies</h5><div class="project-copy">{{ assignment.technologies|rich_text }}</div>{% endif %}
+  {% endif %}
+</section>
+<div class="row g-3">
+  <div class="col-lg-6"><section class="surface-card h-100">
+    <h3>Problem statement PDFs</h3>
+    <p class="small muted">Maximum size: {{ '%g'|format(config['PROJECT_SHARED_MEDIA_MAX_BYTES'] / 1048576) }} MB per PDF.</p>
+    {% if not phase_read_only and current_user.role in ['admin','mentor','coordinator'] %}
+    <form method="post" enctype="multipart/form-data" action="{{ url_for('main.upload_phase_problem_statement', assignment_id=assignment.id) }}" class="mb-3">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><label class="form-label" for="phase-ps-file">Upload or replace PDF (max {{ '%g'|format(config['PROJECT_SHARED_MEDIA_MAX_BYTES'] / 1048576) }} MB)</label><input class="form-control mb-2" id="phase-ps-file" type="file" name="file" accept=".pdf,application/pdf" required><button class="btn btn-sm btn-primary">Upload problem statement</button>
+    </form>
+    {% endif %}
+    {% if not phase_read_only and current_user.role == 'team_leader' and not assignment.problem_statement_files %}
+    <form method="post" enctype="multipart/form-data" action="{{ url_for('main.upload_phase_problem_statement', assignment_id=assignment.id) }}" class="mb-3">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><label class="form-label" for="leader-phase-ps-file">Upload a PDF up to {{ '%g'|format(config['PROJECT_SHARED_MEDIA_MAX_BYTES'] / 1048576) }} MB (you can delete it later, but cannot replace it)</label><input class="form-control mb-2" id="leader-phase-ps-file" type="file" name="file" accept=".pdf,application/pdf" required><button class="btn btn-sm btn-primary">Upload problem statement</button>
+    </form>
+    {% endif %}
+    {% for statement in assignment.problem_statement_files %}
+    <div class="border-top py-2">
+      <div class="d-flex justify-content-between gap-2"><span>{{ statement.original_name }}</span><a class="btn btn-sm btn-outline-primary" href="{{ url_for('main.public_phase_problem_statement', statement_id=statement.id) }}">View / download</a></div>
+      {% if not phase_read_only and current_user.role in ['admin','mentor','coordinator'] %}
+      <form method="post" enctype="multipart/form-data" action="{{ url_for('main.upload_phase_problem_statement', assignment_id=assignment.id) }}" class="d-flex gap-2 mt-2">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="replace_statement_id" value="{{ statement.id }}"><label class="visually-hidden" for="replace-phase-ps-{{ statement.id }}">Choose replacement PDF (max {{ '%g'|format(config['PROJECT_SHARED_MEDIA_MAX_BYTES'] / 1048576) }} MB)</label><input class="form-control form-control-sm" id="replace-phase-ps-{{ statement.id }}" type="file" name="file" accept=".pdf,application/pdf" required><button class="btn btn-sm btn-outline-warning">Replace</button>
+      </form>
+      {% endif %}
+      {% if not phase_read_only and current_user.role in ['admin','team_leader','mentor','coordinator'] %}
+      <form method="post" action="{{ url_for('main.delete_phase_problem_statement', assignment_id=assignment.id, statement_id=statement.id) }}" class="mt-2" onsubmit="return confirm('Delete this phase problem statement PDF?');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-sm btn-outline-danger">Delete PDF</button></form>
+      {% endif %}
+    </div>
+    {% else %}<p class="muted">No PDF uploaded for this phase.</p>{% endfor %}
+  </section></div>
+  <div class="col-lg-6"><section class="surface-card h-100">
+    <h3>Final prototype photos</h3>
+    {% if not read_only %}
+    <form method="post" enctype="multipart/form-data" action="{{ url_for('main.upload_phase_project_photo', assignment_id=assignment.id) }}" class="mb-3">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><label class="form-label" for="phase-prototype-photo">Upload image (PNG, JPEG, WebP; max {{ '%g'|format(config['PROJECT_SHARED_MEDIA_MAX_BYTES'] / 1048576) }} MB)</label><input class="form-control mb-2" id="phase-prototype-photo" type="file" name="photo" accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp" required><button class="btn btn-sm btn-primary">Upload prototype photo</button>
+    </form>
+    {% endif %}
+    <div class="row g-2">{% for photo in assignment.prototype_photos %}<div class="col-sm-6"><a href="{{ url_for('main.public_phase_project_photo', photo_id=photo.id) }}"><img class="img-fluid rounded border" src="{{ url_for('main.public_phase_project_photo', photo_id=photo.id) }}" alt="Prototype photo for {{ assignment.team.team_code }}"></a></div>{% else %}<p class="muted">No prototype photos uploaded for this phase.</p>{% endfor %}</div>
+  </section></div>
+</div>
+{% elif not assignments %}
+<div class="empty-state">No year/phase workspace has been assigned to your account yet.</div>
+{% else %}
+<div class="empty-state">Choose one of your assigned year/phase workspaces above.</div>
+{% endif %}
+{% endblock %}

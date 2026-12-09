@@ -66,6 +66,9 @@ h1, h2, h3, h4, h5, .navbar-brand { font-family: Outfit, 'Segoe UI', sans-serif;
 .team-card-top { display: flex; align-items: start; justify-content: space-between; gap: 10px; }
 .team-code { color: var(--blue); font-size: .78rem; font-weight: 800; letter-spacing: .08em; }
 .team-card h4 { margin: 6px 0; font-size: 1.08rem; font-weight: 800; }
+.phase-roster-list { max-height: 12rem; overflow-y: auto; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.phase-roster-list .form-check { margin-bottom: 6px; }
+.phase-roster-list .form-check:last-child { margin-bottom: 0; }
 .muted { color: var(--muted); }
 .info-chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 99px; background: #f8faff; color: #51617b; font-size: .78rem; }
 .member-row { padding: 11px 0; border-top: 1px solid #edf0f6; }
@@ -145,6 +148,8 @@ h1, h2, h3, h4, h5, .navbar-brand { font-family: Outfit, 'Segoe UI', sans-serif;
   background: #1c2b4a;
   color: #cfdbf1;
 }
+.dashboard-space .phase-roster-list { border-color: #405172; background: #0d1730; }
+.dashboard-space .phase-roster-list .form-check-label { color: var(--space-text); }
 .dashboard-space .member-row,
 .dashboard-space hr { border-color: #34415d; }
 .dashboard-space .rich-text-toolbar { border-color: #344364; background: #0e1830; }

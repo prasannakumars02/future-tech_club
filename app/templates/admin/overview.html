@@ -136,7 +136,7 @@
 {% elif section in ['teams', 'pending-teams'] %}
 <section class="surface-card p-0 overflow-hidden"><div class="table-responsive"><table class="table table-hover align-middle mb-0">
   <thead><tr><th>Team_ID</th><th>Team name</th><th>Leader</th><th>Domain</th><th>Project</th><th>Members</th><th>Status</th></tr></thead><tbody>
-  {% for team in teams %}<tr><td>{{ team.team_code }}</td><td>{{ team.name or '—' }}</td><td>{{ team.leader_name or '—' }}</td><td>{{ team.domain.name if team.domain else 'Not assigned' }}</td><td>{{ team.project_title or 'Not submitted' }}</td><td>{{ team.members|length }}</td><td>{{ team.registration_status }}</td></tr>
+  {% for team in teams %}<tr><td><a href="{{ url_for('main.team_details', team_id=team.id) }}"><strong>{{ team.team_code }}</strong></a></td><td>{{ team.name or '—' }}</td><td>{{ team.leader_name or '—' }}</td><td>{{ team.domain.name if team.domain else 'Not assigned' }}</td><td>{{ team.project_title or 'Not submitted' }}</td><td>{{ team.members|length }}</td><td>{{ team.registration_status }}</td></tr>
   {% else %}<tr><td colspan="7" class="muted text-center py-4">No teams found.</td></tr>{% endfor %}
   </tbody></table></div></section>
 {% elif section == 'members' %}

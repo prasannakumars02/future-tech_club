@@ -1,6 +1,75 @@
-{% extends 'base.html' %}{% block content %}
-<section class="hero p-5 rounded-4 mb-4"><span class="badge text-bg-light mb-3">PROJECT EXHIBITION 2026</span><h1 class="display-5 fw-bold">Imagine. Innovate. Inspire.</h1><p class="lead">FUTURE-TECH INNOVISION 2026 — a project exhibition by Future-Tech Club.</p><a class="btn btn-light btn-lg" href="{{ url_for('main.login') }}">Portal Login</a></section>
-<div class="row g-3 mb-4"><div class="col-md-4"><div class="stat"><h2>{{ teams }}</h2><p>Registered team accounts</p></div></div><div class="col-md-8"><div class="panel"><h4>About the Exhibition</h4><p>Explore student innovation across five technical domains. Registration, evaluation, rankings, and nominations are managed through this portal.</p></div></div></div>
-<h3 class="mb-3">Technical Domains</h3><div class="row g-3">{% for d in domains %}<div class="col-md-6"><a class="panel d-block text-decoration-none h-100" href="{{ url_for('main.public_domain_details', domain_id=d.id) }}"><span class="badge bg-primary">{{ d.code }}</span><h5 class="mt-2">{{ d.name }}</h5><span class="small muted">{{ d.teams|length }} teams · View domain projects</span></a></div>{% endfor %}</div>
-<h3 class="mt-4">Announcements</h3>{% for a in announcements %}<div class="panel mb-2"><b>{{ a.title }}</b><p class="mb-0">{{ a.body }}</p></div>{% else %}<p>No announcements yet.</p>{% endfor %}
+{% extends 'base.html' %}
+{% block content %}
+<section class="hero p-5 rounded-4 mb-4">
+  <span class="badge text-bg-light mb-3">PROJECT EXHIBITION {{ selected_year.year if selected_year else active_academic_year }}</span>
+  <h1 class="display-5 fw-bold">Imagine. Innovate. Inspire.</h1>
+  <p class="lead">FUTURE-TECH INNOVISION {{ selected_year.year if selected_year else active_academic_year }} — a project exhibition by Future-Tech Club.</p>
+  <a class="btn btn-light btn-lg" href="{{ url_for('main.login') }}">Portal Login</a>
+</section>
+<section class="surface-card mb-4">
+  <form method="get" class="row align-items-end g-3">
+    <div class="col-sm-5">
+      <label class="form-label" for="public-year">Academic year</label>
+      <select class="form-select" id="public-year" name="year_id">
+        {% for year in years %}<option value="{{ year.id }}" {% if selected_year and year.id == selected_year.id %}selected{% endif %}>{{ year.year }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-sm-5">
+      <label class="form-label" for="public-phase">Phase</label>
+      <select class="form-select" id="public-phase" name="phase_id">
+        {% for phase in phases %}<option value="{{ phase.id }}" {% if selected_phase and phase.id == selected_phase.id %}selected{% endif %}>{{ phase.name }}{% if phase.completed %} · Completed{% endif %}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-sm-2"><button class="btn btn-primary w-100">Show</button></div>
+  </form>
+</section>
+<div class="row g-3 mb-4">
+  <div class="col-md-4"><div class="stat"><h2>{{ teams }}</h2><p>Groups in selected phase</p></div></div>
+  <div class="col-md-8"><div class="panel"><h4>About the Exhibition</h4><p>Explore each group's project update, problem statement, team size, and final prototype photos.</p></div></div>
+</div>
+<h3 class="mb-3">Technical Domains</h3>
+<div class="row g-3">
+  {% for domain in domains %}
+  {% set domain_teams = assignments_by_domain.get(domain.id, []) %}
+  <div class="col-md-6">
+    <a class="panel d-block text-decoration-none h-100" href="{{ url_for('main.public_domain_details', domain_id=domain.id, year_id=selected_year.id if selected_year else None, phase_id=selected_phase.id if selected_phase else None) }}">
+      <span class="badge bg-primary">{{ domain.code }}</span><h5 class="mt-2">{{ domain.name }}</h5>
+      <span class="small muted">{{ domain_teams|length }} teams · View domain projects</span>
+    </a>
+  </div>
+  {% endfor %}
+</div>
+<div class="section-heading mt-4">
+  <div><h3>Projects in {{ selected_phase.name if selected_phase else 'selected phase' }}</h3><p>{{ selected_year.year if selected_year else '' }} · Public project details, without personal or marks data.</p></div>
+  <a class="btn btn-outline-primary" href="{{ url_for('main.public_projects', year_id=selected_year.id if selected_year else None, phase_id=selected_phase.id if selected_phase else None) }}">Open project gallery</a>
+</div>
+{% for assignment in assignments %}
+<article class="surface-card mb-3">
+  <div class="d-flex flex-wrap justify-content-between gap-2">
+    <div>
+      <a class="text-decoration-none" href="{{ url_for('main.public_project_detail', assignment_id=assignment.id, year_id=selected_year.id, phase_id=selected_phase.id) }}">
+        <div class="dashboard-kicker">{{ assignment.team.domain.code if assignment.team.domain else 'PROJECT' }} · {{ assignment.team.team_code }} · View details</div>
+        <h4>{{ assignment.project_title or 'Project update pending' }}</h4>
+      </a>
+    </div>
+    <span class="info-chip">{{ member_counts[assignment.id] }} members</span>
+  </div>
+  {% if assignment.abstract %}<h5 class="mt-3">Project update</h5><div class="project-copy">{{ assignment.abstract|rich_text }}</div>{% endif %}
+  {% if assignment.problem_statement %}<h5 class="mt-3">Problem statement</h5><div class="project-copy">{{ assignment.problem_statement|rich_text }}</div>{% endif %}
+  {% if assignment.objectives %}<h5 class="mt-3">Objectives</h5><div class="project-copy">{{ assignment.objectives|rich_text }}</div>{% endif %}
+  {% if assignment.technologies %}<h5 class="mt-3">Technologies</h5><div class="project-copy">{{ assignment.technologies|rich_text }}</div>{% endif %}
+  {% if assignment.problem_statement_files %}
+  <h5 class="mt-3">Problem statement PDFs</h5>
+  <ul>{% for document in assignment.problem_statement_files %}<li><a href="{{ url_for('main.public_phase_problem_statement', statement_id=document.id) }}">{{ document.original_name }}</a></li>{% endfor %}</ul>
+  {% endif %}
+  {% if assignment.prototype_photos %}
+  <h5 class="mt-3">Final prototype photos</h5>
+  <div class="row g-2">{% for photo in assignment.prototype_photos %}<div class="col-sm-6 col-lg-4"><a href="{{ url_for('main.public_phase_project_photo', photo_id=photo.id) }}"><img class="img-fluid rounded border" src="{{ url_for('main.public_phase_project_photo', photo_id=photo.id) }}" alt="Prototype photo for {{ assignment.team.team_code }}"></a></div>{% endfor %}</div>
+  {% endif %}
+</article>
+{% else %}
+<div class="empty-state">No projects are available for this year and phase.</div>
+{% endfor %}
+<h3 class="mt-4">Announcements</h3>
+{% for announcement in announcements %}<div class="panel mb-2"><b>{{ announcement.title }}</b><p class="mb-0">{{ announcement.body }}</p></div>{% else %}<p>No announcements yet.</p>{% endfor %}
 {% endblock %}

@@ -4,7 +4,24 @@
 {% if current_user.role == 'team_member' %}
 <section class="hero panel mb-4"><div class="hero-content"><div class="hero-kicker">STUDENT PORTAL</div><h1>Your contribution is part of the story.</h1><p class="mb-0 text-white-50">Your team, project and exhibition updates in one place.</p></div></section>
 <div class="dashboard-intro"><div><div class="dashboard-kicker">MY TEAM · {{ team.team_code }}</div><h2>{{ team.name or team.team_code }}</h2><p>{{ team.project_title or 'Project details are being prepared' }}</p></div><span class="badge rounded-pill text-bg-secondary">{{ team.registration_status }}</span></div>
-<div class="mb-4"><a class="btn btn-primary" href="{{ url_for('main.team_workspace', team_id=team.id) }}">My tasks &amp; team chat</a></div>
+<div class="mb-4"><a class="btn btn-primary" href="{{ url_for('main.team_workspace', team_id=team.id) }}">My tasks &amp; team chat</a> <a class="btn btn-outline-primary" href="{{ url_for('main.phase_projects') }}">Year/phase project work</a></div>
+{% for assignment in phase_assignments_by_team.get(team.id, []) %}
+{% set phase_read_only = assignment.phase.completed or not assignment.phase.academic_year.active %}
+<section class="surface-card mb-3">
+  <div class="d-flex justify-content-between align-items-center gap-2">
+    <h4 class="mb-0">{{ assignment.phase.academic_year.year }} · {{ assignment.phase.name }} prototype</h4>
+    <div class="d-flex gap-2"><a class="btn btn-sm btn-outline-primary" href="{{ url_for('main.phase_projects', assignment_id=assignment.id) }}">Open phase</a><a class="btn btn-sm btn-outline-primary" href="{{ url_for('main.phase_evaluation', assignment_id=assignment.id) }}">Evaluation</a></div>
+  </div>
+  {% if not phase_read_only %}
+  <form method="post" enctype="multipart/form-data" action="{{ url_for('main.upload_phase_project_photo', assignment_id=assignment.id) }}" class="row g-2 align-items-end mt-2">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="col-12 col-md-8"><label class="form-label" for="member-prototype-{{ assignment.id }}">Upload final prototype photo (max {{ '%g'|format(config['PROJECT_SHARED_MEDIA_MAX_BYTES'] / 1048576) }} MB)</label><input class="form-control" id="member-prototype-{{ assignment.id }}" type="file" name="photo" accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp" required></div>
+    <div class="col-12 col-md-4"><button class="btn btn-primary w-100">Upload photo</button></div>
+  </form>
+  {% endif %}
+  <div class="row g-2 mt-2">{% for photo in assignment.prototype_photos %}<div class="col-6 col-md-4"><a href="{{ url_for('main.public_phase_project_photo', photo_id=photo.id) }}"><img class="img-fluid rounded border" src="{{ url_for('main.public_phase_project_photo', photo_id=photo.id) }}" alt="Prototype photo for {{ team.team_code }}"></a></div>{% else %}<p class="muted">No prototype photos uploaded for this phase.</p>{% endfor %}</div>
+</section>
+{% endfor %}
 {% set can_upload_problem_statements = false %}
 {% set can_replace_problem_statements = false %}
 {% set can_delete_problem_statements = false %}
@@ -78,6 +95,18 @@
   <div class="col-6 col-lg-3"><div class="stat"><h2>{{ member_count }}</h2><div class="stat-label">Registered students</div></div></div>
   <div class="col-6 col-lg-3"><div class="stat"><h2>{{ video_count }}</h2><div class="stat-label">Submitted videos</div></div></div>
 </div>
+<section class="surface-card mb-4">
+  <div class="section-heading mt-0"><div><h3>Assigned phase prototypes</h3><p>Project images visible for your assigned groups and phases.</p></div><a class="btn btn-sm btn-outline-primary" href="{{ url_for('main.phase_projects') }}">Open project phases</a></div>
+  <div class="row g-3">
+    {% for team in teams %}
+      {% for assignment in phase_assignments_by_team.get(team.id, []) %}
+        {% for photo in assignment.prototype_photos %}
+        <div class="col-6 col-md-4 col-xl-2"><a href="{{ url_for('main.phase_projects', assignment_id=assignment.id) }}"><img class="img-fluid rounded border" src="{{ url_for('main.public_phase_project_photo', photo_id=photo.id) }}" alt="Prototype photo for {{ team.team_code }}"><span class="small d-block mt-1">{{ team.team_code }} · {{ assignment.phase.academic_year.year }} {{ assignment.phase.name }}</span></a></div>
+        {% endfor %}
+      {% endfor %}
+    {% endfor %}
+  </div>
+</section>
 {% if domains %}<div class="d-flex flex-wrap gap-2 mb-4">{% for domain in domains %}<span class="info-chip">{{ domain.code }} · {{ domain.name }}</span>{% endfor %}</div>{% endif %}
 {% for domain in domains if domain.id in domain_rankings %}
 <section class="surface-card mb-4">
@@ -169,6 +198,7 @@
     </div>{% endif %}
     <a class="btn btn-sm btn-primary mt-3" href="{{ url_for('main.team_details', team_id=team.id) }}">Open team details</a>
     <a class="btn btn-sm btn-outline-primary mt-3" href="{{ url_for('main.team_workspace', team_id=team.id) }}">Tasks &amp; team chat</a>
+    {% for assignment in phase_assignments_by_team.get(team.id, []) %}<a class="btn btn-sm btn-outline-primary mt-3" href="{{ url_for('main.phase_evaluation', assignment_id=assignment.id) }}">{{ assignment.phase.academic_year.year }} {{ assignment.phase.name }} evaluation</a>{% endfor %}
     {% set score_detail = approved_score_details.get(team.id) %}
     {% if score_detail and (score_detail.admin_score or score_detail.judges or score_detail.mentor_scores) %}
     <section class="surface-card mt-3">

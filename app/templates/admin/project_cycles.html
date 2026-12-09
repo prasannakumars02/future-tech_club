@@ -1,0 +1,89 @@
+{% extends 'base.html' %}
+{% block title %}Academic years & phases{% endblock %}
+{% block content %}
+<div class="dashboard-intro">
+  <div>
+    <div class="dashboard-kicker">PROJECT WORKSPACES</div>
+    <h2>Academic years & phases</h2>
+    <p>Keep project details and team assignments separate for every year and phase. Completed phases stay read-only.</p>
+  </div>
+</div>
+<div class="row g-3 mb-4">
+  <div class="col-lg-5">
+    <section class="surface-card h-100">
+      <h3>Create academic year</h3>
+      <form method="post" class="row g-2">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="action" value="create-year">
+        <div class="col-8"><label class="form-label" for="academic-year">Year</label><input id="academic-year" class="form-control" type="number" name="year" min="2000" max="2100" required></div>
+        <div class="col-4 d-flex align-items-end"><button class="btn btn-primary w-100">Create</button></div>
+      </form>
+      <hr>
+      <h4>Available years</h4>
+      {% for year in years %}
+      <div class="d-flex justify-content-between align-items-center gap-2 border-bottom py-2">
+        <strong>{{ year.year }}{% if year.active %} · Dashboard year{% endif %}</strong>
+        {% if not year.active %}<form method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="activate-year"><input type="hidden" name="academic_year_id" value="{{ year.id }}"><button class="btn btn-sm btn-outline-primary">Set active</button></form>{% endif %}
+      </div>
+      {% else %}<p class="muted">No academic years configured.</p>{% endfor %}
+    </section>
+  </div>
+  <div class="col-lg-7">
+    <section class="surface-card h-100">
+      <h3>Create phase</h3>
+      <form method="post" class="row g-2">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="action" value="create-phase">
+        <div class="col-md-5"><label class="form-label" for="phase-year">Academic year</label><select id="phase-year" class="form-select" name="academic_year_id" required>{% for year in years %}<option value="{{ year.id }}">{{ year.year }}</option>{% endfor %}</select></div>
+        <div class="col-md-3"><label class="form-label" for="phase-number">Phase number</label><input id="phase-number" class="form-control" type="number" name="phase_number" min="1" max="99" required></div>
+        <div class="col-md-4"><label class="form-label" for="phase-name">Phase name</label><input id="phase-name" class="form-control" name="name" maxlength="100" placeholder="Phase 1" required></div>
+        <div class="col-12"><button class="btn btn-primary">Create phase</button></div>
+      </form>
+    </section>
+  </div>
+</div>
+<h3 class="mb-3">Phase setup & team rosters</h3>
+{% for phase in phases %}
+<section class="surface-card mb-3">
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <div><div class="dashboard-kicker">{{ phase.academic_year.year }} · PHASE {{ phase.phase_number }}</div><h4 class="mb-0">{{ phase.name }}</h4></div>
+    {% if phase.completed %}<span class="badge text-bg-secondary">Completed · read only</span>{% else %}
+    <form method="post" onsubmit="return confirm('Complete this phase? Its project workspaces become read-only.');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="complete-phase"><input type="hidden" name="phase_id" value="{{ phase.id }}"><button class="btn btn-outline-warning">Complete phase</button></form>
+    {% endif %}
+  </div>
+  {% if not phase.completed %}
+  <form method="post" class="mt-3">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="assign-teams"><input type="hidden" name="phase_id" value="{{ phase.id }}">
+    <label class="form-label">Assign groups</label>
+    <div class="d-flex flex-wrap gap-3 mb-2">{% for team in teams %}<label class="form-check"><input class="form-check-input" type="checkbox" name="team_ids" value="{{ team.id }}" {% if phase.team_assignments|selectattr('team_id','equalto',team.id)|list %}checked{% endif %}><span class="form-check-label">{{ team.team_code }} · {{ team.name }}</span></label>{% endfor %}</div>
+    <button class="btn btn-sm btn-primary">Save group assignments</button>
+  </form>
+  {% endif %}
+  <div class="row g-3 mt-2">
+    {% for assignment in phase.team_assignments|sort(attribute='team.team_code') %}
+    <div class="col-xl-6"><div class="panel h-100">
+      <h5>{{ assignment.team.team_code }} · {{ assignment.team.name }}</h5>
+      <p class="small muted mb-2">{{ assignment.user_assignments|length }} phase role assignments</p>
+      <a class="btn btn-sm btn-outline-primary mb-3" href="{{ url_for('main.phase_evaluation', assignment_id=assignment.id) }}">Review phase evaluation</a>
+      {% for role in roles %}
+      <form method="post" class="mb-3">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="assign-users"><input type="hidden" name="phase_team_assignment_id" value="{{ assignment.id }}"><input type="hidden" name="role" value="{{ role }}">
+        <label class="form-label">{{ role|replace('_',' ')|title }}</label>
+        <div class="phase-roster-list" role="group" aria-label="Select {{ role|replace('_',' ') }} accounts">
+          {% for user in users if user.role == role %}
+          <label class="form-check">
+            <input class="form-check-input" type="checkbox" name="user_ids" value="{{ user.id }}" {% if assignment.user_assignments|selectattr('user_id','equalto',user.id)|selectattr('role','equalto',role)|list %}checked{% endif %} {% if phase.completed %}disabled{% endif %}>
+            <span class="form-check-label">{{ user.display_name or user.username }} · {{ user.username }}</span>
+          </label>
+          {% else %}<p class="muted mb-0">No active {{ role|replace('_',' ') }} accounts available.</p>{% endfor %}
+        </div>
+        <div class="form-text">Select every {{ role|replace('_',' ') }} account assigned to this phase.</div>
+        {% if not phase.completed %}<button class="btn btn-sm btn-outline-primary mt-2">Save {{ role|replace('_',' ') }}</button>{% endif %}
+      </form>
+      {% endfor %}
+    </div></div>
+    {% else %}<div class="col-12"><p class="empty-state">No groups assigned to this phase yet.</p></div>{% endfor %}
+  </div>
+</section>
+{% else %}<div class="empty-state">Create an academic year and phase to get started.</div>{% endfor %}
+{% endblock %}

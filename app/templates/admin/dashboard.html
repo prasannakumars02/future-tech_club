@@ -2,7 +2,7 @@
 {% block content %}
 <section class="hero panel mb-4">
   <div class="hero-content">
-    <div class="hero-kicker">EVENT CONTROL CENTER · 2026</div>
+    <div class="hero-kicker">EVENT CONTROL CENTER · {{ active_academic_year }}</div>
     <h1>Good work starts with a great idea.</h1>
     <p class="mb-0 text-white-50">Your live overview for teams, people, projects and exhibition progress.</p>
   </div>
@@ -11,14 +11,73 @@
   <div><div class="dashboard-kicker">SUPER ADMIN</div><h2>Exhibition dashboard</h2><p>One place to keep every domain moving.</p></div>
   <div class="d-flex flex-wrap gap-2">
     <a class="btn btn-primary" href="{{ url_for('main.certificates') }}">Certificates</a>
+    <a class="btn btn-primary" href="{{ url_for('main.admin_project_cycles') }}">Manage years & phases</a>
     <a class="btn btn-primary" href="{{ url_for('main.admin_monitor') }}">Open team monitor <span aria-hidden="true">→</span></a>
   </div>
 </div>
+<section class="surface-card mb-4">
+  <div class="section-heading mt-0"><div><h3>Year & phase dashboard</h3><p>Choose a workspace to view its groups, project details, photos, and approved scores.</p></div></div>
+  <form method="get" class="row align-items-end g-3 mb-3">
+    <div class="col-sm-5"><label class="form-label" for="admin-year">Academic year</label><select class="form-select" id="admin-year" name="year_id">{% for year in academic_years %}<option value="{{ year.id }}" {% if selected_year and selected_year.id == year.id %}selected{% endif %}>{{ year.year }}</option>{% endfor %}</select></div>
+    <div class="col-sm-5"><label class="form-label" for="admin-phase">Phase</label><select class="form-select" id="admin-phase" name="phase_id">{% if selected_year %}{% for phase in selected_year.phases %}<option value="{{ phase.id }}" {% if selected_phase and selected_phase.id == phase.id %}selected{% endif %}>{{ phase.name }}{% if phase.completed %} · Read-only{% endif %}</option>{% endfor %}{% endif %}</select></div>
+    <div class="col-sm-2"><button class="btn btn-primary w-100">Show</button></div>
+  </form>
+  {% if selected_phase %}
+  <div class="d-flex flex-wrap gap-2 mb-3"><span class="info-chip">{{ selected_phase_assignments|length }} groups</span><span class="info-chip">{{ selected_phase.name }} · {{ selected_year.year }}</span><span class="info-chip">{{ 'Read-only' if selected_phase.completed else 'Open for project work' }}</span></div>
+  <div class="table-responsive"><table class="table dashboard-table align-middle">
+    <thead><tr><th>Group</th><th>Domain</th><th>Project</th><th>Members</th><th>Admin / 40</th><th>Judges / 60</th><th>Approved total</th><th></th></tr></thead>
+    <tbody>{% for assignment in selected_phase_assignments %}{% set score = selected_phase_scores.get(assignment.id) %}
+      <tr><td><strong>{{ assignment.team.team_code }}</strong></td><td>{{ assignment.team.domain.code if assignment.team.domain else 'Unassigned' }}</td><td>{{ assignment.project_title or 'Not submitted' }}</td><td>{{ assignment.user_assignments|selectattr('role','equalto','team_member')|list|length }}</td><td>{{ '%.1f'|format(score.admin_score.total) if score.admin_score else '—' }}</td><td>{{ '%.1f'|format(score.judges|map(attribute='total')|sum / score.judges|length) if score.judges else '—' }}</td><td>{{ '%.1f'|format(score.total) if score.total is not none else 'Awaiting approvals' }}</td><td class="text-nowrap"><a class="btn btn-sm btn-outline-primary" href="{{ url_for('main.phase_projects', assignment_id=assignment.id, year_id=selected_year.id, phase_id=selected_phase.id) }}">Project</a> <a class="btn btn-sm btn-outline-primary" href="{{ url_for('main.phase_evaluation', assignment_id=assignment.id) }}">Marks</a></td></tr>
+    {% else %}<tr><td colspan="8" class="text-center muted py-4">No groups are assigned to this year and phase yet.</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="muted mb-0">Create a phase to start a year-specific project workspace.</p>{% endif %}
+</section>
 <div class="row g-3">
-  {% for label,value,section in [('Mentors',mentor_count,'mentors'),('Coordinators',coordinator_count,'coordinators'),('Teams',teams,'teams'),('Members',members,'members'),('Pending teams',pending,'pending-teams'),('Judge marks to approve',pending_judge_evaluations,'judge-pending'),('Judge evaluations & approval',evaluations,'judge-approved'),('Admin 40-mark entries',admin_evaluations,'admin-scores'),('Mentor proposals to review',pending_mentor_evaluations,'mentor-proposals'),('Project videos',videos,'videos'),('Winners',winners,'winners'),('100 marks Evaluation',teams,'scores')] %}
-  <div class="col-6 col-lg-4 col-xxl-2"><a class="stat stat-link h-100 d-block text-decoration-none" href="{{ url_for('main.admin_overview', section=section) }}"><h2>{{ value }}</h2><div class="stat-label">{{ label }}</div></a></div>
+  {% for label,value,section in [('Mentors',mentor_count,'mentors'),('Coordinators',coordinator_count,'coordinators'),('Teams',teams,'teams'),('Members',members,'members'),('Pending teams',pending,'pending-teams'),('Judge marks to approve',pending_judge_evaluations,'judge-pending'),('Phase judge approvals',phase_pending_judge_count,'phase-judge-approvals'),('Judge evaluations & approval',evaluations,'judge-approved'),('Admin 40-mark entries',admin_evaluations,'admin-scores'),('Mentor proposals to review',pending_mentor_evaluations,'mentor-proposals'),('Phase mentor proposals',phase_pending_mentor_count,'phase-mentor-approvals'),('Project videos',videos,'videos'),('Winners',winners,'winners'),('100 marks Evaluation',teams,'scores')] %}
+  <div class="col-6 col-lg-4 col-xxl-2"><a class="stat stat-link h-100 d-block text-decoration-none" href="{{ url_for('main.admin_project_cycles') if section == 'cycles' else '#phase-judge-approvals' if section == 'phase-judge-approvals' else '#phase-mentor-approvals' if section == 'phase-mentor-approvals' else url_for('main.admin_overview', section=section) }}"><h2>{{ value }}</h2><div class="stat-label">{{ label }}</div></a></div>
   {% endfor %}
 </div>
+<div class="section-heading mt-4"><div><h3>Year & phase evaluation approvals</h3><p>Review phase-specific submissions and verify approval status.</p></div><a class="btn btn-sm btn-outline-primary" href="{{ url_for('main.admin_project_cycles') }}">Manage phases</a></div>
+<section class="surface-card mb-4">
+  <div id="phase-judge-approvals">
+    <h4>Phase judge evaluations</h4>
+    {% for evaluation in phase_judge_evaluations %}
+    {% set phase = evaluation.phase_team_assignment.phase %}
+    <div class="member-row d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <span><strong>{{ evaluation.phase_team_assignment.team.team_code }}</strong> · {{ phase.academic_year.year }} {{ phase.name }} · {{ evaluation.judge.display_name or evaluation.judge.username }} · {{ '%.1f'|format(evaluation.total) }}/60 · <span class="badge text-bg-{{ 'success' if evaluation.approved else 'warning' }}">{{ 'Approved' if evaluation.approved else 'Awaiting approval' }}</span></span>
+      {% if phase.completed or not phase.academic_year.active %}<span class="small muted">Phase is read-only</span>
+      {% else %}<a class="btn btn-sm {{ 'btn-outline-secondary' if evaluation.approved else 'btn-primary' }}" href="{{ url_for('main.phase_evaluation', assignment_id=evaluation.phase_team_assignment_id) }}">{{ 'View evaluation' if evaluation.approved else 'Review judge marks' }}</a>{% endif %}
+    </div>
+    {% else %}<p class="muted mb-0">No phase judge evaluations have been submitted.</p>{% endfor %}
+  </div>
+  <hr>
+  <div id="phase-mentor-approvals">
+    <h4>Phase mentor proposals</h4>
+    {% for proposal in phase_mentor_reviews %}
+    <div class="member-row d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <span><strong>{{ proposal.phase_team_assignment.team.team_code }}</strong> · {{ proposal.phase_team_assignment.phase.academic_year.year }} {{ proposal.phase_team_assignment.phase.name }} · {{ proposal.mentor.display_name or proposal.mentor.username }} · {{ '%.1f'|format(proposal.total) }}/40 · <span class="badge text-bg-warning">Awaiting approval</span></span>
+      <a class="btn btn-sm btn-outline-primary" href="{{ url_for('main.phase_evaluation', assignment_id=proposal.phase_team_assignment_id) }}">Review mentor marks</a>
+    </div>
+    {% else %}<p class="muted mb-0">No phase mentor proposals are awaiting review.</p>{% endfor %}
+  </div>
+</section>
+<section class="surface-card mt-3">
+  <div class="section-heading mt-0"><div><h3>Phase prototype gallery</h3><p>Photos uploaded for project phases across the groups.</p></div><a class="btn btn-sm btn-outline-primary" href="{{ url_for('main.public_projects') }}">Public gallery</a></div>
+  <div class="row g-3">
+    {% set photo_count = namespace(value=0) %}
+    {% for team in all_teams %}
+      {% for assignment in phase_assignments_by_team.get(team.id, []) %}
+        {% for photo in assignment.prototype_photos %}
+          {% if photo_count.value < 12 %}
+          <div class="col-6 col-md-4 col-xl-2"><a href="{{ url_for('main.phase_projects', assignment_id=assignment.id) }}"><img class="img-fluid rounded border" src="{{ url_for('main.public_phase_project_photo', photo_id=photo.id) }}" alt="Prototype photo for {{ team.team_code }}"><span class="small d-block mt-1">{{ team.team_code }} · {{ assignment.phase.academic_year.year }} {{ assignment.phase.name }}</span></a></div>
+          {% set photo_count.value = photo_count.value + 1 %}
+          {% endif %}
+        {% endfor %}
+      {% endfor %}
+    {% endfor %}
+  </div>
+  {% if photo_count.value == 0 %}<p class="muted mb-0">No prototype photos have been uploaded yet.</p>{% endif %}
+</section>
 <div class="row g-3 mt-1">
   <div class="col-xl-8">
     <div class="section-heading"><div><h3>Team portfolio</h3><p>Registration, domain, members and video status at a glance.</p></div><span class="info-chip">{{ teams }} teams · {{ domains|length }} domains</span></div>
@@ -44,6 +103,7 @@
     <div class="surface-card">
       <div class="d-grid gap-2">
         <a class="btn btn-outline-primary text-start" href="{{ url_for('main.admin_teams') }}">◈ &nbsp; Teams, projects, add & delete</a>
+        <a class="btn btn-outline-primary text-start" href="{{ url_for('main.admin_project_cycles') }}">◎ &nbsp; Academic years, phases & group rosters</a>
         <a class="btn btn-outline-primary text-start" href="{{ url_for('main.role_assignments') }}">◎ &nbsp; Mentor and coordinator assignments</a>
         <a class="btn btn-outline-primary text-start" href="{{ url_for('main.judge_assignments') }}">⌁ &nbsp; Judge assignments</a>
         <a class="btn btn-outline-primary text-start" href="{{ url_for('main.branding') }}">✧ &nbsp; College and club branding</a>
