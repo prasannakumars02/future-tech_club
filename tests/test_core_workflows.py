@@ -2837,6 +2837,10 @@ class CoreWorkflowTests(unittest.TestCase):
         self.assertNotIn(b"member-private@example.test", admin_page.data)
         self.assertNotIn(b"member-private-phone", admin_page.data)
         self.assertNotIn(b"Login: domain_member", admin_page.data)
+        self.assertIn(
+            b'<dt class="col-sm-4">Leader</dt><dd class="col-sm-8">Domain Leader</dd>',
+            admin_page.data,
+        )
         self.assertIn(b"leader-private@example.test", admin_page.data)
         self.assertIn(b"Assigned Domain Mentor", admin_page.data)
         self.assertIn(b"Assigned Domain Coordinator", admin_page.data)

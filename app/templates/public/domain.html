@@ -71,6 +71,7 @@
       <dl class="row mb-0">
         <dt class="col-sm-4">Status</dt><dd class="col-sm-8">{{ team.registration_status }}</dd>
         <dt class="col-sm-4">Department / year</dt><dd class="col-sm-8">{{ team.department or '—' }}{% if team.year %} / {{ team.year }}{% endif %}</dd>
+        <dt class="col-sm-4">Leader</dt><dd class="col-sm-8">{{ detail.leader_name or '—' }}</dd>
         <dt class="col-sm-4">Leader contact</dt><dd class="col-sm-8">{{ team.email or '—' }}{% if team.phone %} · {{ team.phone }}{% endif %}</dd>
         <dt class="col-sm-4">Problem</dt><dd class="col-sm-8">{{ (team.problem_statement or '—')|rich_text }}</dd>
         <dt class="col-sm-4">Objectives</dt><dd class="col-sm-8">{{ (team.objectives or '—')|rich_text }}</dd>
