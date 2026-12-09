@@ -2816,7 +2816,11 @@ class CoreWorkflowTests(unittest.TestCase):
 
         self.assertEqual(self.login("admin", "Admin@12345!").status_code, 302)
         admin_page = self.client.get(f"/domains/{domain_id}")
-        self.assertIn(b"PRIVATEPRN01", admin_page.data)
+        self.assertIn(b"Domain Member", admin_page.data)
+        self.assertNotIn(b"PRIVATEPRN01", admin_page.data)
+        self.assertNotIn(b"member-private@example.test", admin_page.data)
+        self.assertNotIn(b"member-private-phone", admin_page.data)
+        self.assertNotIn(b"Login: domain_member", admin_page.data)
         self.assertIn(b"leader-private@example.test", admin_page.data)
         self.assertIn(b"Assigned Domain Mentor", admin_page.data)
         self.assertIn(b"Assigned Domain Coordinator", admin_page.data)

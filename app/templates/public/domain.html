@@ -44,7 +44,7 @@
   {% if is_admin %}
   {% if team.members %}
   <h5 class="mt-3">Registered team members</h5>
-  <ul class="mb-0">{% for member in team.members %}<li>{{ member.full_name }} · {{ member.prn or 'No student ID' }} · {{ member.department or 'Department not set' }}{% if member.year %} · {{ member.year }}{% endif %}{% if member.email %} · {{ member.email }}{% endif %}{% if member.phone %} · {{ member.phone }}{% endif %}{% if member.user %} · Login: {{ member.user.username }}{% endif %}</li>{% endfor %}</ul>
+  <ul class="mb-0">{% for member in team.members %}<li>{{ member.full_name }}</li>{% endfor %}</ul>
   {% endif %}
   <hr>
   <div class="row g-3">
