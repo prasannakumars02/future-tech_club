@@ -2687,6 +2687,8 @@ class CoreWorkflowTests(unittest.TestCase):
             team.domain_id = domain.id
             team.project_title = "Domain Details Project"
             team.leader_name = "Domain Leader"
+            team.department = "Computer Science"
+            team.year = "Third Year"
             team.email = "leader-private@example.test"
             team.phone = "leader-private-phone"
             team.abstract = "Public project abstract"
@@ -2813,6 +2815,7 @@ class CoreWorkflowTests(unittest.TestCase):
         self.assertIn(b"Public problem statement", public_page.data)
         self.assertIn(b"Public project objectives", public_page.data)
         self.assertIn(b"Python and Flask", public_page.data)
+        self.assertIn(b"Computer Science / Third Year", public_page.data)
         self.assertIn(b"Assigned Domain Mentor", public_page.data)
         self.assertIn(b"Assigned Domain Coordinator", public_page.data)
         self.assertNotIn(b"PRIVATEPRN01", public_page.data)
