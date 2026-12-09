@@ -2809,10 +2809,7 @@ class CoreWorkflowTests(unittest.TestCase):
         self.assertIn(b"Domain Details Project", public_page.data)
         self.assertIn(b"2 team member", public_page.data)
         self.assertIn(b"Registered team members", public_page.data)
-        self.assertIn(
-            b'<dt class="col-sm-4">Leader</dt><dd class="col-sm-8">Domain Leader</dd>',
-            public_page.data,
-        )
+        self.assertNotIn(b'<dt class="col-sm-4">Leader</dt>', public_page.data)
         self.assertIn(b"Domain Member", public_page.data)
         self.assertIn(b"Public project abstract", public_page.data)
         self.assertIn(b"Public problem statement", public_page.data)
@@ -2825,7 +2822,10 @@ class CoreWorkflowTests(unittest.TestCase):
         self.assertIn(b"leader-private@example.test", public_page.data)
         self.assertIn(b"leader-private-phone", public_page.data)
         self.assertIn(b"Assigned Domain Judge", public_page.data)
-        self.assertIn(b"Leader:</strong> Domain Leader", public_page.data)
+        self.assertEqual(
+            public_page.data.count(b"Leader:</strong> Domain Leader"),
+            1,
+        )
         self.assertNotIn(b"Leader account:", public_page.data)
         self.assertIn(b"Scores", public_page.data)
         self.assertIn(b"33.0 / 60", public_page.data)
@@ -2845,9 +2845,9 @@ class CoreWorkflowTests(unittest.TestCase):
         self.assertNotIn(b"member-private@example.test", admin_page.data)
         self.assertNotIn(b"member-private-phone", admin_page.data)
         self.assertNotIn(b"Login: domain_member", admin_page.data)
-        self.assertIn(
-            b'<dt class="col-sm-4">Leader</dt><dd class="col-sm-8">Domain Leader</dd>',
-            admin_page.data,
+        self.assertEqual(
+            admin_page.data.count(b"Leader:</strong> Domain Leader"),
+            1,
         )
         self.assertIn(b"leader-private@example.test", admin_page.data)
         self.assertIn(b"Assigned Domain Mentor", admin_page.data)
