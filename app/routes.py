@@ -3133,9 +3133,6 @@ def public_domain_details(domain_id):
             mentor_scores=MentorEvaluation.query.filter_by(
                 team_id=team.id
             ).order_by(MentorEvaluation.submitted_at.desc()).all(),
-            leader_account=User.query.filter_by(
-                team_id=team.id, role="team_leader"
-            ).first(),
         )
         team_details.append(detail)
     return render_template(

@@ -2733,7 +2733,6 @@ class CoreWorkflowTests(unittest.TestCase):
                 role="team_leader",
             ).one()
             leader.display_name = "Domain Leader"
-            leader_username = leader.username
             judge = User(
                 username="domain_judge",
                 role="judge",
@@ -2826,10 +2825,8 @@ class CoreWorkflowTests(unittest.TestCase):
         self.assertIn(b"leader-private@example.test", public_page.data)
         self.assertIn(b"leader-private-phone", public_page.data)
         self.assertIn(b"Assigned Domain Judge", public_page.data)
-        self.assertIn(
-            f"Leader account:</strong> {leader_username}".encode(),
-            public_page.data,
-        )
+        self.assertIn(b"Leader:</strong> Domain Leader", public_page.data)
+        self.assertNotIn(b"Leader account:", public_page.data)
         self.assertIn(b"Scores", public_page.data)
         self.assertIn(b"33.0 / 60", public_page.data)
         self.assertIn(b"Admin:</strong> Waiting", public_page.data)

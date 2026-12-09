@@ -55,7 +55,7 @@
       <p class="mb-1"><strong>Mentors:</strong> {{ detail.mentor_names|join(', ') or 'Not assigned' }}</p>
       <p class="mb-1"><strong>Coordinators:</strong> {{ detail.coordinator_names|join(', ') or 'Not assigned' }}</p>
       <p class="mb-1"><strong>Judges:</strong> {{ detail.judge_names|join(', ') or 'Not assigned' }}</p>
-      <p class="mb-1"><strong>Leader account:</strong> {{ detail.leader_account.username if detail.leader_account else 'Not created' }}</p>
+      <p class="mb-1"><strong>Leader:</strong> {{ detail.leader_name or 'Not assigned' }}</p>
       <h5 class="mt-3">Scores</h5>
       <p class="mb-1"><strong>Admin:</strong> {% if detail.admin_score and detail.admin_score.finalized %}{{ '%.1f'|format(detail.admin_score.total) }} / 40 · Approved{% else %}Waiting{% endif %}</p>
       {% for evaluation in detail.evaluations %}
