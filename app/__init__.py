@@ -110,8 +110,12 @@ def ensure_user_profile_schema():
     }
     for column, definition in additions.items():
         if column not in user_columns:
+            quoted_user_table = db.engine.dialect.identifier_preparer.quote("user")
             db.session.execute(
-                text(f"ALTER TABLE user ADD COLUMN {column} {definition}")
+                text(
+                    f"ALTER TABLE {quoted_user_table} "
+                    f"ADD COLUMN {column} {definition}"
+                )
             )
     db.session.commit()
 
