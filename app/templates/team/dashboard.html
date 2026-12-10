@@ -1,5 +1,6 @@
 {% extends 'base.html' %}
 {% from 'macros/rich_text.html' import rich_text_editor %}
+{% from 'macros/member_registration.html' import member_registration_form %}
 {% block content %}
 <section class="hero panel mb-4">
   <div class="hero-content">
@@ -122,14 +123,7 @@
   <div class="col-xl-4">
     <section class="surface-card mb-4">
       <div class="section-heading mt-0"><div><h3>People make the project</h3><p>Register students with their unique PRN.</p></div></div>
-      <form method="post" action="{{ url_for('main.register_team_member') }}" class="row g-2">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <div class="col-12"><label class="form-label small" for="member-phase">Assign to project phase</label><select class="form-select" id="member-phase" name="phase_team_assignment_id" required>{% for assignment in team_phase_assignments if not assignment.phase.completed %}<option value="{{ assignment.id }}">{{ assignment.phase.academic_year.year }} · {{ assignment.phase.name }}</option>{% endfor %}</select></div>
-        {% for field,label,placeholder in [('full_name','Full name','Student name'),('prn','PRN number','Unique PRN'),('roll_number','Roll number','Roll number'),('department','Department','Department'),('year','Academic year','Academic year'),('email','Email','student@example.com'),('phone','Mobile number','Mobile number')] %}
-        <div class="col-12"><label class="form-label small mb-1" for="member_{{ field }}">{{ label }}</label><input class="form-control" id="member_{{ field }}" name="{{ field }}" placeholder="{{ placeholder }}" {% if field in ['full_name','prn'] %}required{% endif %}></div>
-        {% endfor %}
-        <div class="col-12 mt-3"><button class="btn btn-primary w-100">Add team member</button></div>
-      </form>
+      {{ member_registration_form(team, team_phase_assignments, academic_years, 'member') }}
       <div class="small muted mt-2">A separate login is created for each member. Share the generated password securely.</div>
     </section>
     <section class="surface-card">

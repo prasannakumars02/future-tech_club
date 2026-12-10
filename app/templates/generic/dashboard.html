@@ -1,10 +1,18 @@
 {% extends 'base.html' %}
 {% from 'macros/rich_text.html' import rich_text_editor %}
+{% from 'macros/member_registration.html' import member_registration_form %}
 {% block content %}
 {% if current_user.role == 'team_member' %}
 <section class="hero panel mb-4"><div class="hero-content"><div class="hero-kicker">STUDENT PORTAL</div><h1>Your contribution is part of the story.</h1><p class="mb-0 text-white-50">Your team, project and exhibition updates in one place.</p></div></section>
 <div class="dashboard-intro"><div><div class="dashboard-kicker">MY TEAM · {{ team.team_code }}</div><h2>{{ team.name or team.team_code }}</h2><p>{{ team.project_title or 'Project details are being prepared' }}</p></div><span class="badge rounded-pill text-bg-secondary">{{ team.registration_status }}</span></div>
+{% if new_member_credentials|default(false) %}
+<div class="alert alert-success"><strong>Member registered.</strong><div class="mt-2">Username: <code>{{ new_member_credentials.username }}</code></div><div>Password: <code>{{ new_member_credentials.password }}</code></div></div>
+{% endif %}
 <div class="mb-4"><a class="btn btn-primary" href="{{ url_for('main.team_workspace', team_id=team.id) }}">My tasks &amp; team chat</a> <a class="btn btn-outline-primary" href="{{ url_for('main.phase_projects') }}">Year/phase project work</a></div>
+<section class="surface-card mb-4">
+  <div class="section-heading mt-0"><div><h3>People make the project</h3><p>Register students with their unique PRN.</p></div></div>
+  {{ member_registration_form(team, phase_assignments_by_team.get(team.id, []), academic_years, 'member-registration') }}
+</section>
 {% for assignment in phase_assignments_by_team.get(team.id, []) %}
 {% set phase_read_only = assignment.phase.completed or not assignment.phase.academic_year.active %}
 <section class="surface-card mb-3">
@@ -89,6 +97,9 @@
 {% else %}
 <section class="hero panel mb-4"><div class="hero-content"><div class="hero-kicker">ASSIGNED TEAM WORKSPACE</div><h1>Every project, moving forward.</h1><p class="mb-0 text-white-50">View the teams, students, project information and submitted presentations assigned to you.</p></div></section>
 <div class="dashboard-intro"><div><div class="dashboard-kicker">{{ current_user.role|upper }} DASHBOARD</div><h2>{{ current_user.display_name or heading }}</h2><p>Your view only includes the teams and domains assigned by the event admin.</p></div></div>
+{% if new_member_credentials|default(false) %}
+<div class="alert alert-success"><strong>Member registered.</strong><div class="mt-2">Username: <code>{{ new_member_credentials.username }}</code></div><div>Password: <code>{{ new_member_credentials.password }}</code></div></div>
+{% endif %}
 <div class="row g-3 mb-4">
   <div class="col-6 col-lg-3"><div class="stat"><h2>{{ team_count }}</h2><div class="stat-label">Assigned teams</div></div></div>
   <div class="col-6 col-lg-3"><div class="stat"><h2>{{ domains|length }}</h2><div class="stat-label">Technical domains</div></div></div>
@@ -143,6 +154,12 @@
   {% for team in teams %}
   <div class="col-12"><article class="team-card" id="assigned-team-{{ team.id }}">
     <div class="team-card-top"><div><div class="team-code"><a href="{{ url_for('main.team_details', team_id=team.id) }}">{{ team.team_code }}</a> · {{ team.domain.name if team.domain else 'Domain pending' }}</div><h4>{{ team.project_title or team.name }}</h4><div class="muted">{{ team.leader_name or team.name }}{% if team.department %} · {{ team.department }}{% endif %}</div></div><span class="badge rounded-pill text-bg-{{ 'success' if team.registration_status == 'Approved' else 'secondary' }}">{{ team.registration_status }}</span></div>
+    {% if current_user.role == 'coordinator' %}
+    <section class="surface-card mt-3">
+      <div class="section-heading mt-0"><div><h3>People make the project</h3><p>Register students for {{ team.team_code }}.</p></div></div>
+      {{ member_registration_form(team, phase_assignments_by_team.get(team.id, []), academic_years, 'coordinator-member-' ~ team.id, true) }}
+    </section>
+    {% endif %}
     {% set admin_score = admin_scores.get(team.id) %}
     {% if admin_score %}
     <div class="alert alert-success mt-3 mb-2">

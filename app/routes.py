@@ -5064,6 +5064,7 @@ def team_dashboard():
             team.domain_id and domain_result_published(team.domain_id)
         ),
         final_leaderboard_published=final_results_available,
+        academic_years=AcademicYear.query.order_by(AcademicYear.year.desc()).all(),
     )
 
 @main.route("/team/update", methods=["POST"])
@@ -5114,9 +5115,22 @@ def update_member_project_details():
 
 
 @main.route("/team/members", methods=["POST"])
-@roles_required("team_leader")
+@roles_required("team_leader", "team_member", "coordinator")
 def register_team_member():
-    team = db.session.get(Team, current_user.team_id)
+    def registration_dashboard():
+        if current_user.role == "team_leader":
+            return url_for("main.team_dashboard")
+        if current_user.role == "team_member":
+            return url_for("main.member_dashboard")
+        return url_for("main.simple_dashboard", role="Coordinator")
+
+    if current_user.role == "coordinator":
+        team_id = request.form.get("team_id", type=int)
+        team = db.session.get(Team, team_id) if team_id else None
+        if not team or not can_view_team(current_user, team):
+            abort(403)
+    else:
+        team = db.session.get(Team, current_user.team_id)
     if not team:
         abort(403)
     if published_results():
@@ -5125,7 +5139,9 @@ def register_team_member():
     phase_assignment_id = request.form.get("phase_team_assignment_id", type=int)
     if phase_assignment_id:
         phase_assignment = phase_assignment_for_user(
-            phase_assignment_id, current_user, {"team_leader"}
+            phase_assignment_id,
+            current_user,
+            {current_user.role},
         )
     else:
         active_year = AcademicYear.query.filter_by(active=True).first()
@@ -5158,10 +5174,23 @@ def register_team_member():
     phone = request.form.get("phone", "").strip()
     if not full_name or len(full_name) > 150:
         flash("Enter a valid member name.", "danger")
-        return redirect(url_for("main.team_dashboard"))
+        return redirect(registration_dashboard())
     if not re.fullmatch(r"[A-Z0-9_/-]{3,60}", prn):
         flash("Student ID must contain 3–60 letters, numbers, underscores, slashes or hyphens.", "danger")
-        return redirect(url_for("main.team_dashboard"))
+        return redirect(registration_dashboard())
+    if department != "Computer Science and Engineering":
+        flash("Department must be Computer Science and Engineering.", "danger")
+        return redirect(registration_dashboard())
+    try:
+        academic_year = int(year)
+    except (TypeError, ValueError):
+        academic_year = None
+    if (
+        academic_year is None
+        or AcademicYear.query.filter_by(year=academic_year).first() is None
+    ):
+        flash("Select an academic year created by the admin.", "danger")
+        return redirect(registration_dashboard())
     if (
         len(roll_number) > 40
         or len(department) > 100
@@ -5170,10 +5199,10 @@ def register_team_member():
         or len(phone) > 40
     ):
         flash("One or more member details are too long. Check the form and try again.", "danger")
-        return redirect(url_for("main.team_dashboard"))
+        return redirect(registration_dashboard())
     if TeamMember.query.filter(db.func.upper(TeamMember.prn) == prn).first():
         flash("That PRN is already registered to a team.", "danger")
-        return redirect(url_for("main.team_dashboard"))
+        return redirect(registration_dashboard())
 
     username_base = "M_" + re.sub(r"[^A-Z0-9]", "", prn)[:65]
     username = username_base
@@ -5211,6 +5240,14 @@ def register_team_member():
     )
     log("Registered a team member", team.team_code)
     db.session.commit()
+    credentials = {"username": username, "password": password}
+    if current_user.role != "team_leader":
+        session["new_member_credentials"] = credentials
+        return redirect(
+            url_for("main.member_dashboard")
+            if current_user.role == "team_member"
+            else url_for("main.simple_dashboard", role="Coordinator")
+        )
     return render_template(
         "team/dashboard.html",
         team=team,
@@ -5222,7 +5259,8 @@ def register_team_member():
         videos=ProjectVideo.query.filter_by(team_id=team.id)
         .order_by(ProjectVideo.uploaded_at.desc()).all(),
         score_details=approved_team_score_details(team),
-        new_member_credentials={"username": username, "password": password},
+        new_member_credentials=credentials,
+        academic_years=AcademicYear.query.order_by(AcademicYear.year.desc()).all(),
     )
 
 
@@ -5549,6 +5587,8 @@ def member_dashboard():
             team.domain_id and domain_result_published(team.domain_id)
         ),
         final_leaderboard_published=final_results_available,
+        academic_years=AcademicYear.query.order_by(AcademicYear.year.desc()).all(),
+        new_member_credentials=session.pop("new_member_credentials", None),
         attendance=Attendance.query.filter_by(
             member_id=current_user.member_record.id
         ).order_by(Attendance.event_date.desc()).all() if current_user.member_record else [],
@@ -7226,6 +7266,8 @@ def simple_dashboard(role):
             for team in teams
         },
         certificates=certificates_for_user(current_user),
+        academic_years=AcademicYear.query.order_by(AcademicYear.year.desc()).all(),
+        new_member_credentials=session.pop("new_member_credentials", None),
     )
 
 

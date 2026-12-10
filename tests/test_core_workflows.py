@@ -2218,8 +2218,8 @@ class CoreWorkflowTests(unittest.TestCase):
                 "full_name": "Asha Student",
                 "prn": "PRN/2026/001",
                 "roll_number": "12",
-                "department": "Computer Engineering",
-                "year": "Third Year",
+                "department": "Computer Science and Engineering",
+                "year": "2026",
                 "email": "asha@example.edu",
                 "phone": "9000000000",
             },
@@ -2228,7 +2228,7 @@ class CoreWorkflowTests(unittest.TestCase):
         self.assertIn(b"Member registered", response.data)
         with self.app.app_context():
             member = TeamMember.query.filter_by(prn="PRN/2026/001").one()
-            self.assertEqual(member.department, "Computer Engineering")
+            self.assertEqual(member.department, "Computer Science and Engineering")
             self.assertEqual(member.user.role, "team_member")
             self.assertEqual(member.user.team_id, member.team_id)
             self.assertEqual(member.user.email, "asha@example.edu")
@@ -2277,7 +2277,26 @@ class CoreWorkflowTests(unittest.TestCase):
             ).status_code,
             302,
         )
-        self.assertEqual(member_client.get("/member").status_code, 200)
+        member_dashboard = member_client.get("/member")
+        self.assertEqual(member_dashboard.status_code, 200)
+        self.assertIn(b"People make the project", member_dashboard.data)
+        self.assertIn(b"Computer Science and Engineering", member_dashboard.data)
+        self.assertIn(b'<option value="2026">2026</option>', member_dashboard.data)
+        member_registration = member_client.post(
+            "/team/members",
+            data={
+                "full_name": "Member Registered Student",
+                "prn": "PRN/2026/002",
+                "roll_number": "13",
+                "department": "Computer Science and Engineering",
+                "year": "2026",
+                "email": "member-registered@example.edu",
+                "phone": "9000000002",
+            },
+        )
+        self.assertEqual(member_registration.status_code, 302)
+        member_credentials_page = member_client.get("/member")
+        self.assertIn(b"Member registered.", member_credentials_page.data)
 
         duplicate = self.client.post(
             "/team/members",
@@ -2285,7 +2304,7 @@ class CoreWorkflowTests(unittest.TestCase):
         )
         self.assertEqual(duplicate.status_code, 302)
         with self.app.app_context():
-            self.assertEqual(TeamMember.query.count(), 1)
+            self.assertEqual(TeamMember.query.count(), 2)
 
     def test_admin_can_create_team_leader_and_member_for_selected_team(self):
         self.assertEqual(self.login("admin", "Admin@12345!").status_code, 302)
@@ -3333,6 +3352,10 @@ class CoreWorkflowTests(unittest.TestCase):
                 )
             )
             db.session.commit()
+            first_team_id = first_team.id
+            phase_assignment_id = PhaseTeamAssignment.query.filter_by(
+                team_id=first_team.id
+            ).join(ProjectPhase).order_by(ProjectPhase.phase_number).first().id
 
         self.assertEqual(self.login("scoped_mentor", "MentorPassword123!").status_code, 302)
         mentor_view = self.client.get("/role/Mentor")
@@ -3349,6 +3372,26 @@ class CoreWorkflowTests(unittest.TestCase):
         coordinator_view = self.client.get("/role/Coordinator")
         self.assertIn(b"Assigned Project One", coordinator_view.data)
         self.assertNotIn(b"Private Project Two", coordinator_view.data)
+        self.assertIn(b"People make the project", coordinator_view.data)
+        self.assertIn(b"Computer Science and Engineering", coordinator_view.data)
+        self.assertIn(b'<option value="2026">2026</option>', coordinator_view.data)
+        coordinator_registration = self.client.post(
+            "/team/members",
+            data={
+                "team_id": str(first_team_id),
+                "phase_team_assignment_id": str(phase_assignment_id),
+                "full_name": "Coordinator Registered Student",
+                "prn": "COORD/2026/001",
+                "roll_number": "14",
+                "department": "Computer Science and Engineering",
+                "year": "2026",
+                "email": "coordinator-registered@example.edu",
+                "phone": "9000000003",
+            },
+        )
+        self.assertEqual(coordinator_registration.status_code, 302)
+        coordinator_credentials_page = self.client.get("/role/Coordinator")
+        self.assertIn(b"Member registered.", coordinator_credentials_page.data)
 
     def test_project_videos_are_only_visible_to_admin_and_assigned_roles(self):
         with self.app.app_context():
