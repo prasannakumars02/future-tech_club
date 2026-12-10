@@ -27,28 +27,38 @@
           <label class="form-label" for="profile-display-name">Full name / display name</label>
           <input class="form-control" id="profile-display-name" name="display_name" maxlength="150" value="{{ current_user.display_name or '' }}" required>
         </div>
+        {% if current_user.role in ['team_leader','team_member','coordinator'] %}
+        <div class="col-md-6">
+          <label class="form-label" for="profile-prn">PRN number</label>
+          <input class="form-control" id="profile-prn" name="prn" maxlength="60" value="{{ profile_prn or '' }}">
+        </div>
+        <div class="col-md-6">
+          <label class="form-label" for="profile-roll-number">Roll number</label>
+          <input class="form-control" id="profile-roll-number" name="roll_number" maxlength="40" value="{{ profile_roll_number or '' }}">
+        </div>
+        <div class="col-md-6">
+          <label class="form-label" for="profile-department">Department</label>
+          <select class="form-select" id="profile-department" name="department">
+            <option value="">Select department</option>
+            <option value="Computer Science and Engineering" {% if profile_department == 'Computer Science and Engineering' %}selected{% endif %}>Computer Science and Engineering</option>
+          </select>
+        </div>
+        <div class="col-md-6">
+          <label class="form-label" for="profile-year">Academic year</label>
+          <select class="form-select" id="profile-year" name="year">
+            <option value="">Select academic year</option>
+            {% for academic_year in academic_years %}<option value="{{ academic_year.year }}" {% if profile_year|string == academic_year.year|string %}selected{% endif %}>{{ academic_year.year }}</option>{% endfor %}
+          </select>
+        </div>
+        {% endif %}
         <div class="col-md-6">
           <label class="form-label" for="profile-email">Email</label>
           <input class="form-control" type="email" id="profile-email" name="email" maxlength="150" value="{{ current_user.email or '' }}">
         </div>
         <div class="col-md-6">
-          <label class="form-label" for="profile-phone">Phone</label>
+          <label class="form-label" for="profile-phone">Mobile</label>
           <input class="form-control" type="tel" id="profile-phone" name="phone" maxlength="40" value="{{ current_user.phone or '' }}">
         </div>
-        {% if member %}
-        <div class="col-md-4">
-          <label class="form-label" for="profile-roll-number">Roll number</label>
-          <input class="form-control" id="profile-roll-number" name="roll_number" maxlength="40" value="{{ member.roll_number or '' }}">
-        </div>
-        <div class="col-md-4">
-          <label class="form-label" for="profile-department">Department</label>
-          <input class="form-control" id="profile-department" name="department" maxlength="100" value="{{ member.department or '' }}">
-        </div>
-        <div class="col-md-4">
-          <label class="form-label" for="profile-year">Year</label>
-          <input class="form-control" id="profile-year" name="year" maxlength="30" value="{{ member.year or '' }}">
-        </div>
-        {% endif %}
         <div class="col-12"><button class="btn btn-primary">Save profile</button></div>
       </form>
     </section>

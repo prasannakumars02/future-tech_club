@@ -1,6 +1,6 @@
 {% extends 'base.html' %}
 {% from 'macros/rich_text.html' import rich_text_editor %}
-{% from 'macros/member_registration.html' import member_registration_form %}
+{% from 'macros/member_registration.html' import member_registration_form, member_edit_form %}
 {% block content %}
 <section class="hero panel mb-4">
   <div class="hero-content">
@@ -32,7 +32,7 @@
   {% if not phase_read_only %}
   <form method="post" enctype="multipart/form-data" action="{{ url_for('main.upload_phase_project_photo', assignment_id=assignment.id) }}" class="row g-2 align-items-end mt-2">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <div class="col-12 col-md-8"><label class="form-label" for="leader-prototype-{{ assignment.id }}">Upload final prototype photo (max {{ '%g'|format(config['PROJECT_SHARED_MEDIA_MAX_BYTES'] / 1048576) }} MB)</label><input class="form-control" id="leader-prototype-{{ assignment.id }}" type="file" name="photo" accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp" required></div>
+    <div class="col-12 col-md-8"><label class="form-label" for="leader-prototype-{{ assignment.id }}">Upload 1–6 final prototype photos (max {{ '%g'|format(config['PROJECT_SHARED_MEDIA_MAX_BYTES'] / 1048576) }} MB each)</label><input class="form-control" id="leader-prototype-{{ assignment.id }}" type="file" name="photos" accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp" multiple required></div>
     <div class="col-12 col-md-4"><button class="btn btn-primary w-100">Upload photo</button></div>
   </form>
   {% endif %}
@@ -123,7 +123,7 @@
   <div class="col-xl-4">
     <section class="surface-card mb-4">
       <div class="section-heading mt-0"><div><h3>People make the project</h3><p>Register students with their unique PRN.</p></div></div>
-      {{ member_registration_form(team, team_phase_assignments, academic_years, 'member') }}
+      {{ member_registration_form(team, team_phase_assignments, academic_years, 'member', show_phase=true) }}
       <div class="small muted mt-2">A separate login is created for each member. Share the generated password securely.</div>
     </section>
     <section class="surface-card">
@@ -133,6 +133,10 @@
         <div class="member-name">{{ member.full_name }}</div>
         <div class="small muted">{{ member.prn }}{% if member.roll_number %} · Roll {{ member.roll_number }}{% endif %}</div>
         {% if member.email %}<div class="small">{{ member.email }}</div>{% endif %}
+        <details class="mt-2">
+          <summary>Edit member details</summary>
+          {{ member_edit_form(member, academic_years, 'leader-edit-' ~ member.id) }}
+        </details>
       </div>
       {% else %}<div class="empty-state">Your member list is ready for its first student.</div>{% endfor %}
       <hr>

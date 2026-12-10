@@ -3368,34 +3368,75 @@ def end_admin_impersonation():
 @login_required
 def account_profile():
     member = current_user.member_record if current_user.role == "team_member" else None
+    profile_prn = member.prn if member else current_user.prn
+    profile_roll_number = member.roll_number if member else current_user.roll_number
+    profile_department = member.department if member else current_user.department
+    profile_year = member.year if member else current_user.academic_year
     profile_teams = (
         [db.session.get(Team, current_user.team_id)]
         if current_user.team_id
         else assigned_teams_for_user(current_user)
     )
     profile_teams = [team for team in profile_teams if team]
+    academic_years = AcademicYear.query.order_by(AcademicYear.year.desc()).all()
+    profile_context = {
+        "member": member,
+        "profile_teams": profile_teams,
+        "academic_years": academic_years,
+        "profile_prn": profile_prn,
+        "profile_roll_number": profile_roll_number,
+        "profile_department": profile_department,
+        "profile_year": profile_year,
+    }
     if request.method == "POST":
         display_name = request.form.get("display_name", "").strip()
+        prn = request.form.get("prn", "").strip().upper()
+        roll_number = request.form.get("roll_number", "").strip()
+        department = request.form.get("department", "").strip()
+        academic_year = request.form.get("year", "").strip()
         email = request.form.get("email", "").strip()
         phone = request.form.get("phone", "").strip()
         if not display_name or len(display_name) > 150:
             flash("Enter a display name of at most 150 characters.", "danger")
             return render_template(
-                "auth/profile.html", member=member, profile_teams=profile_teams
+                "auth/profile.html", **profile_context
             ), 400
         if len(email) > 150 or (
             email and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email)
         ):
             flash("Enter a valid email address of at most 150 characters.", "danger")
             return render_template(
-                "auth/profile.html", member=member, profile_teams=profile_teams
+                "auth/profile.html", **profile_context
             ), 400
         if len(phone) > 40 or (
             phone and not re.fullmatch(r"[0-9+().\-\s]+", phone)
         ):
             flash("Enter a valid phone number of at most 40 characters.", "danger")
             return render_template(
-                "auth/profile.html", member=member, profile_teams=profile_teams
+                "auth/profile.html", **profile_context
+            ), 400
+        if prn and not re.fullmatch(r"[A-Z0-9_/-]{3,60}", prn):
+            flash("PRN must contain 3–60 letters, numbers, underscores, slashes or hyphens.", "danger")
+            return render_template(
+                "auth/profile.html", **profile_context
+            ), 400
+        if department and department != "Computer Science and Engineering":
+            flash("Department must be Computer Science and Engineering.", "danger")
+            return render_template(
+                "auth/profile.html", **profile_context
+            ), 400
+        try:
+            selected_academic_year = int(academic_year) if academic_year else None
+        except ValueError:
+            selected_academic_year = None
+        if academic_year and (
+            selected_academic_year is None
+            or AcademicYear.query.filter_by(year=selected_academic_year).first()
+            is None
+        ):
+            flash("Select an academic year created by the admin.", "danger")
+            return render_template(
+                "auth/profile.html", **profile_context
             ), 400
 
         current_user.display_name = display_name
@@ -3403,6 +3444,17 @@ def account_profile():
         current_user.phone = phone
         if member:
             member.full_name = display_name
+            if prn:
+                existing_member = TeamMember.query.filter(
+                    db.func.upper(TeamMember.prn) == prn,
+                    TeamMember.id != member.id,
+                ).first()
+                if existing_member:
+                    flash("That PRN is already registered to another team.", "danger")
+                    return render_template(
+                        "auth/profile.html", **profile_context
+                    ), 400
+                member.prn = prn
             member.email = email
             member.phone = phone
             for field, limit in (("roll_number", 40), ("department", 100), ("year", 30)):
@@ -3413,17 +3465,43 @@ def account_profile():
                         "danger",
                     )
                     return render_template(
-                        "auth/profile.html",
-                        member=member,
-                        profile_teams=profile_teams,
+                        "auth/profile.html", **profile_context
                     ), 400
                 setattr(member, field, value)
+        elif current_user.role in {"team_leader", "coordinator"}:
+            existing_member_prn = (
+                TeamMember.query.filter(
+                    db.func.upper(TeamMember.prn) == prn,
+                    TeamMember.user_id != current_user.id,
+                ).first()
+                if prn else None
+            )
+            existing_prn = (
+                User.query.filter(
+                    db.func.upper(User.prn) == prn,
+                    User.id != current_user.id,
+                ).first()
+                if prn else None
+            )
+            if existing_member_prn or existing_prn:
+                flash("That PRN is already registered to another team.", "danger")
+                return render_template(
+                    "auth/profile.html", **profile_context
+                ), 400
+            current_user.prn = prn
+            current_user.roll_number = roll_number
+            current_user.department = department
+            current_user.academic_year = academic_year
+        if current_user.role == "team_leader" and current_user.team_id:
+            team = db.session.get(Team, current_user.team_id)
+            if team:
+                team.leader_name = display_name
         log("Updated own account profile")
         db.session.commit()
         flash("Your profile has been updated.", "success")
         return redirect(url_for("main.account_profile"))
     return render_template(
-        "auth/profile.html", member=member, profile_teams=profile_teams
+        "auth/profile.html", **profile_context
     )
 
 
@@ -5264,6 +5342,109 @@ def register_team_member():
     )
 
 
+@main.route("/team/members/<int:member_id>", methods=["POST"])
+@roles_required("team_leader", "coordinator")
+def update_registered_team_member(member_id):
+    member = db.session.get(TeamMember, member_id)
+    if not member:
+        abort(404)
+    team = db.session.get(Team, member.team_id)
+    if not team:
+        abort(404)
+    if current_user.role == "team_leader":
+        if member.team_id != current_user.team_id:
+            abort(403)
+    elif not can_view_team(current_user, team):
+        abort(403)
+    if published_results():
+        abort(409, description="Team membership is frozen after nominations are published.")
+
+    full_name = request.form.get("full_name", "").strip()
+    prn = request.form.get("prn", "").strip().upper()
+    roll_number = request.form.get("roll_number", "").strip()
+    department = request.form.get("department", "").strip()
+    academic_year = request.form.get("year", "").strip()
+    email = request.form.get("email", "").strip()
+    phone = request.form.get("phone", "").strip()
+    if not full_name or len(full_name) > 150:
+        flash("Enter a valid member name.", "danger")
+        return redirect(
+            url_for("main.team_dashboard")
+            if current_user.role == "team_leader"
+            else url_for("main.simple_dashboard", role="Coordinator")
+        )
+    if not re.fullmatch(r"[A-Z0-9_/-]{3,60}", prn):
+        flash("Student ID must contain 3–60 letters, numbers, underscores, slashes or hyphens.", "danger")
+        return redirect(
+            url_for("main.team_dashboard")
+            if current_user.role == "team_leader"
+            else url_for("main.simple_dashboard", role="Coordinator")
+        )
+    if department != "Computer Science and Engineering":
+        flash("Department must be Computer Science and Engineering.", "danger")
+        return redirect(
+            url_for("main.team_dashboard")
+            if current_user.role == "team_leader"
+            else url_for("main.simple_dashboard", role="Coordinator")
+        )
+    try:
+        selected_academic_year = int(academic_year)
+    except ValueError:
+        selected_academic_year = None
+    if (
+        selected_academic_year is None
+        or AcademicYear.query.filter_by(year=selected_academic_year).first() is None
+    ):
+        flash("Select an academic year created by the admin.", "danger")
+        return redirect(
+            url_for("main.team_dashboard")
+            if current_user.role == "team_leader"
+            else url_for("main.simple_dashboard", role="Coordinator")
+        )
+    if (
+        len(roll_number) > 40
+        or len(email) > 150
+        or len(phone) > 40
+    ):
+        flash("One or more member details are too long. Check the form and try again.", "danger")
+        return redirect(
+            url_for("main.team_dashboard")
+            if current_user.role == "team_leader"
+            else url_for("main.simple_dashboard", role="Coordinator")
+        )
+    duplicate = TeamMember.query.filter(
+        db.func.upper(TeamMember.prn) == prn,
+        TeamMember.id != member.id,
+    ).first()
+    if duplicate:
+        flash("That PRN is already registered to another team.", "danger")
+        return redirect(
+            url_for("main.team_dashboard")
+            if current_user.role == "team_leader"
+            else url_for("main.simple_dashboard", role="Coordinator")
+        )
+
+    member.full_name = full_name
+    member.prn = prn
+    member.roll_number = roll_number
+    member.department = department
+    member.year = academic_year
+    member.email = email
+    member.phone = phone
+    if member.user:
+        member.user.display_name = full_name
+        member.user.email = email
+        member.user.phone = phone
+    log("Updated a registered team member", team.team_code)
+    db.session.commit()
+    flash("Member details updated.", "success")
+    return redirect(
+        url_for("main.team_dashboard")
+        if current_user.role == "team_leader"
+        else url_for("main.simple_dashboard", role="Coordinator")
+    )
+
+
 @main.route("/team/video", methods=["POST"])
 @roles_required("team_leader")
 def upload_video():
@@ -5919,11 +6100,30 @@ def upload_phase_project_photo(assignment_id):
     )
     if phase_is_read_only(assignment.phase):
         abort(409, description="Completed phase project files are read-only.")
-    photo = request.files.get("photo")
-    if not photo or not photo.filename:
-        abort(400, description="Choose a prototype photo to upload.")
+    photos = request.files.getlist("photos")
+    if not photos:
+        photo = request.files.get("photo")
+        photos = [photo] if photo and photo.filename else []
+    if not photos:
+        abort(400, description="Choose at least one prototype photo to upload.")
+    if len(photos) > 6:
+        abort(400, description="Upload no more than 6 prototype photos at once.")
+    existing_count = PhaseProjectPhoto.query.filter_by(
+        phase_team_assignment_id=assignment.id
+    ).count()
+    if existing_count + len(photos) > 6:
+        abort(
+            400,
+            description=(
+                "A phase can have no more than 6 prototype photos. "
+                f"{existing_count} already uploaded."
+            ),
+        )
     max_bytes = current_app.config["PROJECT_SHARED_MEDIA_MAX_BYTES"]
-    if not validate_image_upload(photo, max_bytes=max_bytes):
+    if any(
+        not validate_image_upload(photo, max_bytes=max_bytes)
+        for photo in photos
+    ):
         abort(
             400,
             description=(
@@ -5931,27 +6131,31 @@ def upload_phase_project_photo(assignment_id):
                 f"{max_bytes / (1024 * 1024):g} MB."
             ),
         )
-    extension = os.path.splitext(secure_filename(photo.filename))[1].lower()
-    filename = f"{uuid.uuid4().hex}{extension}"
     directory = os.path.join(
         current_app.config["UPLOAD_FOLDER"], "prototype-photos"
     )
     os.makedirs(directory, exist_ok=True)
-    photo.save(os.path.join(directory, filename))
-    db.session.add(
-        PhaseProjectPhoto(
-            phase_team_assignment_id=assignment.id,
-            filename=filename,
-            original_name=os.path.basename(photo.filename.replace("\\", "/"))[:255],
-            uploaded_by=current_user.id,
+    for photo in photos:
+        extension = os.path.splitext(secure_filename(photo.filename))[1].lower()
+        filename = f"{uuid.uuid4().hex}{extension}"
+        photo.save(os.path.join(directory, filename))
+        db.session.add(
+            PhaseProjectPhoto(
+                phase_team_assignment_id=assignment.id,
+                filename=filename,
+                original_name=os.path.basename(photo.filename.replace("\\", "/"))[:255],
+                uploaded_by=current_user.id,
+            )
         )
-    )
     log(
         "Uploaded phase prototype photo",
         f"{assignment.team.team_code} · {assignment.phase.name}",
     )
     db.session.commit()
-    flash("Prototype photo uploaded for this phase.", "success")
+    flash(
+        f"{len(photos)} prototype photo{'s' if len(photos) != 1 else ''} uploaded for this phase.",
+        "success",
+    )
     return redirect(url_for("main.phase_projects", assignment_id=assignment.id))
 
 

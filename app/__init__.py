@@ -103,6 +103,10 @@ def ensure_user_profile_schema():
     additions = {
         "email": "VARCHAR(150) NOT NULL DEFAULT ''",
         "phone": "VARCHAR(40) NOT NULL DEFAULT ''",
+        "prn": "VARCHAR(60) NOT NULL DEFAULT ''",
+        "roll_number": "VARCHAR(40) NOT NULL DEFAULT ''",
+        "department": "VARCHAR(100) NOT NULL DEFAULT ''",
+        "academic_year": "VARCHAR(30) NOT NULL DEFAULT ''",
     }
     for column, definition in additions.items():
         if column not in user_columns:

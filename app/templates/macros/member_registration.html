@@ -1,13 +1,15 @@
-{% macro member_registration_form(team, assignments, academic_years, id_prefix, coordinator=false) %}
+{% macro member_registration_form(team, assignments, academic_years, id_prefix, coordinator=false, show_phase=true) %}
 <form method="post" action="{{ url_for('main.register_team_member') }}" class="row g-2">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   {% if coordinator %}<input type="hidden" name="team_id" value="{{ team.id }}">{% endif %}
+  {% if show_phase %}
   <div class="col-12">
     <label class="form-label small" for="{{ id_prefix }}-phase">Assign to project phase</label>
     <select class="form-select" id="{{ id_prefix }}-phase" name="phase_team_assignment_id" required>
       {% for assignment in assignments if not assignment.phase.completed %}<option value="{{ assignment.id }}">{{ assignment.phase.academic_year.year }} · {{ assignment.phase.name }}</option>{% endfor %}
     </select>
   </div>
+  {% endif %}
   {% for field,label,placeholder in [('full_name','Full name','Student name'),('prn','PRN number','Unique PRN'),('roll_number','Roll number','Roll number')] %}
   <div class="col-12"><label class="form-label small mb-1" for="{{ id_prefix }}-{{ field }}">{{ label }}</label><input class="form-control" id="{{ id_prefix }}-{{ field }}" name="{{ field }}" placeholder="{{ placeholder }}" {% if field in ['full_name','prn'] %}required{% endif %}></div>
   {% endfor %}
@@ -27,5 +29,30 @@
   <div class="col-12"><label class="form-label small mb-1" for="{{ id_prefix }}-{{ field }}">{{ label }}</label><input class="form-control" id="{{ id_prefix }}-{{ field }}" name="{{ field }}" placeholder="{{ placeholder }}"></div>
   {% endfor %}
   <div class="col-12 mt-3"><button class="btn btn-primary w-100">Add team member</button></div>
+</form>
+{% endmacro %}
+
+{% macro member_edit_form(member, academic_years, id_prefix) %}
+<form method="post" action="{{ url_for('main.update_registered_team_member', member_id=member.id) }}" class="row g-2">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  {% for field,label,placeholder in [('full_name','Full name','Student name'),('prn','PRN number','Unique PRN'),('roll_number','Roll number','Roll number')] %}
+  <div class="col-12"><label class="form-label small mb-1" for="{{ id_prefix }}-{{ field }}">{{ label }}</label><input class="form-control" id="{{ id_prefix }}-{{ field }}" name="{{ field }}" placeholder="{{ placeholder }}" value="{{ member|attr(field) or '' }}" {% if field in ['full_name','prn'] %}required{% endif %}></div>
+  {% endfor %}
+  <div class="col-12">
+    <label class="form-label small mb-1" for="{{ id_prefix }}-department">Department</label>
+    <select class="form-select" id="{{ id_prefix }}-department" name="department" required>
+      <option value="Computer Science and Engineering" selected>Computer Science and Engineering</option>
+    </select>
+  </div>
+  <div class="col-12">
+    <label class="form-label small mb-1" for="{{ id_prefix }}-year">Academic year</label>
+    <select class="form-select" id="{{ id_prefix }}-year" name="year" required>
+      {% for academic_year in academic_years %}<option value="{{ academic_year.year }}" {% if member.year|string == academic_year.year|string %}selected{% endif %}>{{ academic_year.year }}</option>{% endfor %}
+    </select>
+  </div>
+  {% for field,label,placeholder in [('email','Email','student@example.com'),('phone','Mobile number','Mobile number')] %}
+  <div class="col-12"><label class="form-label small mb-1" for="{{ id_prefix }}-{{ field }}">{{ label }}</label><input class="form-control" id="{{ id_prefix }}-{{ field }}" name="{{ field }}" placeholder="{{ placeholder }}" value="{{ member|attr(field) or '' }}"></div>
+  {% endfor %}
+  <div class="col-12"><button class="btn btn-primary btn-sm w-100">Save member details</button></div>
 </form>
 {% endmacro %}
