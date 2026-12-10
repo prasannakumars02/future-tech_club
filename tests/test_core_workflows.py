@@ -1411,6 +1411,9 @@ class CoreWorkflowTests(unittest.TestCase):
             data={
                 "name": "FT_01",
                 "problem_statement": project_details,
+                "department": "Computer Science and Engineering",
+                "year": "FY",
+                "division": "A",
             },
         )
         self.assertEqual(response.status_code, 302)
@@ -2219,7 +2222,8 @@ class CoreWorkflowTests(unittest.TestCase):
                 "prn": "PRN/2026/001",
                 "roll_number": "12",
                 "department": "Computer Science and Engineering",
-                "year": "2026",
+                "year": "FY",
+                "division": "A",
                 "email": "asha@example.edu",
                 "phone": "9000000000",
             },
@@ -2230,10 +2234,15 @@ class CoreWorkflowTests(unittest.TestCase):
         with self.app.app_context():
             member = TeamMember.query.filter_by(prn="PRN/2026/001").one()
             self.assertEqual(member.department, "Computer Science and Engineering")
+            self.assertEqual(member.year, "FY")
+            self.assertEqual(member.division, "A")
             self.assertEqual(member.user.role, "team_member")
             self.assertEqual(member.user.team_id, member.team_id)
             self.assertEqual(member.user.email, "asha@example.edu")
             self.assertEqual(member.user.phone, "9000000000")
+            self.assertEqual(member.user.prn, member.prn)
+            self.assertEqual(member.user.roll_number, member.roll_number)
+            self.assertEqual(member.user.department, member.department)
             self.assertIn(member.user.username.encode(), response.data)
             self.assertIn(b"Password:", response.data)
             member_user_id = member.user_id
@@ -2282,7 +2291,7 @@ class CoreWorkflowTests(unittest.TestCase):
         self.assertEqual(member_dashboard.status_code, 200)
         self.assertIn(b"People make the project", member_dashboard.data)
         self.assertIn(b"Computer Science and Engineering", member_dashboard.data)
-        self.assertIn(b'<option value="2026">2026</option>', member_dashboard.data)
+        self.assertIn(b'<option value="FY">FY</option>', member_dashboard.data)
         self.assertNotIn(b'name="phase_team_assignment_id"', member_dashboard.data)
         member_registration = member_client.post(
             "/team/members",
@@ -2291,7 +2300,8 @@ class CoreWorkflowTests(unittest.TestCase):
                 "prn": "PRN/2026/003",
                 "roll_number": "13",
                 "department": "Computer Science and Engineering",
-                "year": "2026",
+                "year": "SY",
+                "division": "B",
                 "email": "member-registered@example.edu",
                 "phone": "9000000002",
             },
@@ -2307,7 +2317,8 @@ class CoreWorkflowTests(unittest.TestCase):
                 "prn": "PRN/2026/002",
                 "roll_number": "13",
                 "department": "Computer Science and Engineering",
-                "year": "2026",
+                "year": "TY",
+                "division": "C",
                 "email": "leader-edited@example.edu",
                 "phone": "9000000004",
             },
@@ -2317,6 +2328,27 @@ class CoreWorkflowTests(unittest.TestCase):
             edited_member = db.session.get(TeamMember, member_record_id)
             self.assertEqual(edited_member.full_name, "Leader Edited Student")
             self.assertEqual(edited_member.email, "leader-edited@example.edu")
+            self.assertEqual(edited_member.year, "TY")
+            self.assertEqual(edited_member.division, "C")
+
+        for invalid_fields in (
+            {"year": "2026", "division": "A"},
+            {"year": "FY", "division": "D"},
+        ):
+            invalid_registration = self.client.post(
+                "/team/members",
+                data={
+                    "full_name": "Invalid Choice Student",
+                    "prn": "INVALIDCHOICE001",
+                    "department": "Computer Science and Engineering",
+                    **invalid_fields,
+                },
+            )
+            self.assertEqual(invalid_registration.status_code, 302)
+        with self.app.app_context():
+            self.assertIsNone(
+                TeamMember.query.filter_by(prn="INVALIDCHOICE001").first()
+            )
 
         duplicate = self.client.post(
             "/team/members",
@@ -2347,6 +2379,9 @@ class CoreWorkflowTests(unittest.TestCase):
             "team_id": str(team_ids["FT_02"]),
             "full_name": "Custom Team Member",
             "prn": "CUSTOM002",
+            "department": "Computer Science and Engineering",
+            "year": "FY",
+            "division": "B",
             "password": "MemberPass1!",
         })
         self.assertEqual(member_response.status_code, 302)
@@ -2359,6 +2394,19 @@ class CoreWorkflowTests(unittest.TestCase):
             self.assertEqual(member_account.team_id, team_ids["FT_02"])
             self.assertEqual(member.team_id, team_ids["FT_02"])
             self.assertEqual(member.prn, "CUSTOM002")
+            self.assertEqual(member.department, "Computer Science and Engineering")
+            self.assertEqual(member.year, "FY")
+            self.assertEqual(member.division, "B")
+            self.assertEqual(member_account.prn, "CUSTOM002")
+            self.assertEqual(member_account.academic_year, "FY")
+            self.assertEqual(member_account.division, "B")
+        accounts_page = self.client.get("/admin/users")
+        self.assertIn(b"Search accounts", accounts_page.data)
+        self.assertIn(b"PRN number", accounts_page.data)
+        self.assertIn(b"data-account-search=", accounts_page.data)
+        self.assertIn(b"CUSTOM002", accounts_page.data)
+        self.assertIn(b"Computer Science and Engineering", accounts_page.data)
+        self.assertIn(b"Division B", accounts_page.data)
 
     def test_existing_username_updates_only_when_both_role_and_password_change(self):
         self.assertEqual(self.login("admin", "Admin@12345!").status_code, 302)
@@ -3419,7 +3467,7 @@ class CoreWorkflowTests(unittest.TestCase):
         self.assertNotIn(b"Private Project Two", coordinator_view.data)
         self.assertIn(b"People make the project", coordinator_view.data)
         self.assertIn(b"Computer Science and Engineering", coordinator_view.data)
-        self.assertIn(b'<option value="2026">2026</option>', coordinator_view.data)
+        self.assertIn(b'<option value="FY">FY</option>', coordinator_view.data)
         self.assertNotIn(b'name="phase_team_assignment_id"', coordinator_view.data)
         coordinator_registration = self.client.post(
             "/team/members",
@@ -3430,7 +3478,8 @@ class CoreWorkflowTests(unittest.TestCase):
                 "prn": "COORD/2026/001",
                 "roll_number": "14",
                 "department": "Computer Science and Engineering",
-                "year": "2026",
+                "year": "B-Tech",
+                "division": "A",
                 "email": "coordinator-registered@example.edu",
                 "phone": "9000000003",
             },
@@ -3450,7 +3499,8 @@ class CoreWorkflowTests(unittest.TestCase):
                 "prn": "COORD/2026/001",
                 "roll_number": "15",
                 "department": "Computer Science and Engineering",
-                "year": "2026",
+                "year": "SY",
+                "division": "B",
                 "email": "coordinator-edited@example.edu",
                 "phone": "9000000005",
             },
@@ -3554,6 +3604,9 @@ class CoreWorkflowTests(unittest.TestCase):
         response = self.client.post("/team/update", data={
             "name": "Registration Team Name",
             "project_title": "Project with video",
+            "department": "Computer Science and Engineering",
+            "year": "FY",
+            "division": "A",
         })
         self.assertEqual(response.status_code, 302)
         with self.app.app_context():
@@ -6412,9 +6465,14 @@ class CoreWorkflowTests(unittest.TestCase):
             "full_name": "Updated Student",
             "email": "updated@example.edu",
             "department": "Computer Science and Engineering",
+            "year": "FY",
+            "division": "A",
         }).status_code, 302)
         with self.app.app_context():
-            self.assertEqual(TeamMember.query.filter_by(prn="PROFILE001").one().full_name, "Updated Student")
+            member = TeamMember.query.filter_by(prn="PROFILE001").one()
+            self.assertEqual(member.full_name, "Updated Student")
+            self.assertEqual(member.year, "FY")
+            self.assertEqual(member.division, "A")
         self.assertEqual(self.client.get("/announcements").status_code, 200)
 
     def test_all_roles_can_edit_own_profile_without_changing_access(self):
@@ -6455,7 +6513,8 @@ class CoreWorkflowTests(unittest.TestCase):
                 self.assertIn(b"PRN number", profile_page.data)
                 self.assertIn(b"Roll number", profile_page.data)
                 self.assertIn(b"Computer Science and Engineering", profile_page.data)
-                self.assertIn(b'<option value="2026"', profile_page.data)
+                self.assertIn(b'<option value="FY"', profile_page.data)
+                self.assertIn(b'<option value="A"', profile_page.data)
             response = client.post("/account/profile", data={
                 "display_name": f"Updated {role}",
                 "prn": f"PROFILE_{role.upper()}",
@@ -6463,7 +6522,8 @@ class CoreWorkflowTests(unittest.TestCase):
                 "email": f"{role}@example.edu",
                 "phone": "+1 (555) 010-1234",
                 "department": "Computer Science and Engineering",
-                "year": "2026",
+                "year": "FY",
+                "division": "B",
             })
             self.assertEqual(response.status_code, 302)
 
@@ -6482,6 +6542,10 @@ class CoreWorkflowTests(unittest.TestCase):
                         user.member_record.department,
                         "Computer Science and Engineering",
                     )
+                    self.assertEqual(user.member_record.year, "FY")
+                    self.assertEqual(user.member_record.division, "B")
+                    self.assertEqual(user.academic_year, "FY")
+                    self.assertEqual(user.division, "B")
                     self.assertEqual(user.member_record.email, user.email)
                     self.assertEqual(user.member_record.prn, "PROFILE_TEAM_MEMBER")
                     self.assertEqual(
@@ -6495,7 +6559,8 @@ class CoreWorkflowTests(unittest.TestCase):
                         user.department,
                         "Computer Science and Engineering",
                     )
-                    self.assertEqual(user.academic_year, "2026")
+                    self.assertEqual(user.academic_year, "FY")
+                    self.assertEqual(user.division, "B")
 
     def test_profile_rejects_invalid_contact_details(self):
         with self.app.app_context():

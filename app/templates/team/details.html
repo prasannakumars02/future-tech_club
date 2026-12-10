@@ -59,11 +59,11 @@
       <div class="member-row"><strong>Team ID</strong><div>{{ team.team_code }}</div></div>
       <div class="member-row"><strong>Team name</strong><div>{{ team.name or '—' }}</div></div>
       <div class="member-row"><strong>Leader</strong><div>{{ team.leader_name or '—' }}</div></div>
-      <div class="member-row"><strong>Department / year</strong><div>{{ team.department or '—' }}{% if team.year %} · {{ team.year }}{% endif %}</div></div>
+      <div class="member-row"><strong>Department / year / division</strong><div>{{ team.department or '—' }}{% if team.year %} · {{ team.year }}{% endif %}{% if team.division %} · Division {{ team.division }}{% endif %}</div></div>
       <div class="member-row"><strong>Contact</strong><div>{{ team.email or '—' }}{% if team.phone %} · {{ team.phone }}{% endif %}</div></div>
       <h4 class="mt-4">Members · {{ team.members|length }}</h4>
       {% for member in team.members %}
-      <div class="member-row"><strong>{{ member.full_name }}</strong><div class="small muted">{{ member.prn }}{% if member.roll_number %} · {{ member.roll_number }}{% endif %}</div><div class="small">{{ member.department }}{% if member.year %} · {{ member.year }}{% endif %}</div></div>
+      <div class="member-row"><strong>{{ member.full_name }}</strong><div class="small muted">{{ member.prn }}{% if member.roll_number %} · {{ member.roll_number }}{% endif %}</div><div class="small">{{ member.department }}{% if member.year %} · {{ member.year }}{% endif %}{% if member.division %} · Division {{ member.division }}{% endif %}</div></div>
       {% else %}<p class="muted">No team members registered.</p>{% endfor %}
     </section>
   </div>

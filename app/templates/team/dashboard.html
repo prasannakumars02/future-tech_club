@@ -78,9 +78,21 @@
       <div class="section-heading mt-0"><div><h3>Your project story</h3><p>Keep this information clear and up to date for the exhibition team.</p></div></div>
       <form method="post" action="{{ url_for('main.team_update') }}" class="row g-3">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        {% for field,label in [('name','Team name'),('leader_name','Team leader'),('phone','Mobile'),('department','Department'),('year','Academic year'),('project_title','Project title')] %}
+        {% for field,label in [('name','Team name'),('leader_name','Team leader'),('phone','Mobile'),('project_title','Project title')] %}
         <div class="col-md-6"><label class="form-label" for="{{ field }}">{{ label }}</label><input class="form-control" id="{{ field }}" name="{{ field }}" value="{{ team|attr(field) or '' }}" {% if field in ['name','leader_name','project_title'] %}required{% endif %}></div>
         {% endfor %}
+        <div class="col-md-6">
+          <label class="form-label" for="department">Department</label>
+          <select class="form-select" id="department" name="department" required><option value="Computer Science and Engineering" selected>Computer Science and Engineering</option></select>
+        </div>
+        <div class="col-md-6">
+          <label class="form-label" for="year">Year</label>
+          <select class="form-select" id="year" name="year" required><option value="">Select year</option>{% for year_choice in ['FY','SY','TY','B-Tech'] %}<option value="{{ year_choice }}" {% if team.year == year_choice %}selected{% endif %}>{{ year_choice }}</option>{% endfor %}</select>
+        </div>
+        <div class="col-md-6">
+          <label class="form-label" for="division">Division</label>
+          <select class="form-select" id="division" name="division" required><option value="">Select division</option>{% for division_choice in ['A','B','C'] %}<option value="{{ division_choice }}" {% if team.division == division_choice %}selected{% endif %}>{{ division_choice }}</option>{% endfor %}</select>
+        </div>
         {% for field,label in [('abstract','Project abstract'),('problem_statement','Problem statement'),('objectives','Project objectives'),('technologies','Technologies used')] %}
         <div class="col-12">{{ rich_text_editor(field, label, team|attr(field) or '', 'project-' ~ field) }}</div>
         {% endfor %}
@@ -123,7 +135,7 @@
   <div class="col-xl-4">
     <section class="surface-card mb-4">
       <div class="section-heading mt-0"><div><h3>People make the project</h3><p>Register students with their unique PRN.</p></div></div>
-      {{ member_registration_form(team, team_phase_assignments, academic_years, 'member', show_phase=true) }}
+      {{ member_registration_form(team, team_phase_assignments, 'member', show_phase=true) }}
       <div class="small muted mt-2">A separate login is created for each member. Share the generated password securely.</div>
     </section>
     <section class="surface-card">
@@ -132,10 +144,11 @@
       <div class="member-row">
         <div class="member-name">{{ member.full_name }}</div>
         <div class="small muted">{{ member.prn }}{% if member.roll_number %} · Roll {{ member.roll_number }}{% endif %}</div>
+        <div class="small muted">{{ member.department }}{% if member.year %} · {{ member.year }}{% endif %}{% if member.division %} · Division {{ member.division }}{% endif %}</div>
         {% if member.email %}<div class="small">{{ member.email }}</div>{% endif %}
         <details class="mt-2">
           <summary>Edit member details</summary>
-          {{ member_edit_form(member, academic_years, 'leader-edit-' ~ member.id) }}
+          {{ member_edit_form(member, 'leader-edit-' ~ member.id) }}
         </details>
       </div>
       {% else %}<div class="empty-state">Your member list is ready for its first student.</div>{% endfor %}

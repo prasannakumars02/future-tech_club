@@ -37,7 +37,7 @@
       <h5>Project details</h5>
       <dl class="row mb-2">
         <dt class="col-sm-4">Status</dt><dd class="col-sm-8">{{ team.registration_status or '—' }}</dd>
-        <dt class="col-sm-4">Department / year</dt><dd class="col-sm-8">{{ team.department or '—' }}{% if team.year %} / {{ team.year }}{% endif %}</dd>
+        <dt class="col-sm-4">Department / year / division</dt><dd class="col-sm-8">{{ team.department or '—' }}{% if team.year %} / {{ team.year }}{% endif %}{% if team.division %} / Division {{ team.division }}{% endif %}</dd>
         <dt class="col-sm-4">Leader contact</dt><dd class="col-sm-8">{{ team.email or '—' }}{% if team.phone %} · {{ team.phone }}{% endif %}</dd>
       </dl>
       <h6>Abstract</h6>

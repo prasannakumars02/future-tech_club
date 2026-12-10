@@ -23,17 +23,34 @@
         </label></div>
       {% endfor %}</div>
     </fieldset>
-    <div class="col-md-3 member-account-field"><label class="form-label" for="member-full-name">Member full name</label><input class="form-control" id="member-full-name" name="full_name" maxlength="150"></div>
-    <div class="col-md-3 member-account-field"><label class="form-label" for="member-prn">PRN</label><input class="form-control" id="member-prn" name="prn" maxlength="60"></div>
+    <div class="col-md-3 member-account-field"><label class="form-label" for="member-full-name">Full name</label><input class="form-control" id="member-full-name" name="full_name" maxlength="150"></div>
+    <div class="col-md-3 member-account-field"><label class="form-label" for="member-prn">PRN number</label><input class="form-control" id="member-prn" name="prn" maxlength="60"></div>
+    <div class="col-md-6 member-account-field"><label class="form-label" for="member-department">Department</label><select class="form-select" id="member-department" name="department"><option value="Computer Science and Engineering">Computer Science and Engineering</option></select></div>
+    <div class="col-md-3 member-account-field"><label class="form-label" for="member-year">Year</label><select class="form-select" id="member-year" name="year"><option value="">Select year</option>{% for year_choice in ['FY','SY','TY','B-Tech'] %}<option value="{{ year_choice }}">{{ year_choice }}</option>{% endfor %}</select></div>
+    <div class="col-md-3 member-account-field"><label class="form-label" for="member-division">Division</label><select class="form-select" id="member-division" name="division"><option value="">Select division</option>{% for division_choice in ['A','B','C'] %}<option value="{{ division_choice }}">{{ division_choice }}</option>{% endfor %}</select></div>
     <div class="col-md-6"><label class="form-label" for="account-password">New / temporary password</label><input class="form-control" type="password" id="account-password" name="password" minlength="4" required><div class="form-text">At least 4 characters. Existing accounts require a different password and a different role together.</div></div>
     <div class="col-12"><button class="btn btn-primary">Create or update account</button></div>
   </form>
 </section>
 <section class="surface-card" id="user-access">
   <div class="section-heading mt-0"><div><h3>Accounts</h3><p>Team leaders and student members are restricted to their selected team; mentors and coordinators can each have one or two assigned teams.</p></div><a class="btn btn-outline-primary" href="{{ url_for('main.role_assignments') }}">Manage team assignments</a></div>
-  <div class="table-responsive"><table class="table align-middle"><thead><tr><th>Username</th><th>Name</th><th>Role</th><th>FT team</th><th>Contact</th><th>Status</th><th>Account actions</th><th>Dashboard access</th></tr></thead><tbody>
-  {% for user in users %}<tr>
-    <td>{{ user.username }}</td><td>{{ user.display_name }}</td><td>{{ user.role|replace('_',' ')|title }}</td><td>{% if user.role in ['mentor', 'coordinator'] %}{{ assigned_team_labels.get(user.id, [])|join(', ') or 'Not assigned' }}{% else %}{{ team_labels.get(user.team_id, '—') }}{% endif %}</td>
+  <div class="mb-3">
+    <label class="form-label" for="account-search">Search accounts</label>
+    <input class="form-control" type="search" id="account-search" placeholder="Search username, name, PRN, role, team, contact, department, year or division" aria-controls="accounts-table">
+    <div class="form-text" id="account-search-results" role="status" aria-live="polite">Showing {{ users|length }} accounts.</div>
+  </div>
+  <div class="table-responsive"><table class="table align-middle" id="accounts-table"><thead><tr><th>Username</th><th>Full name</th><th>Role</th><th>FT team</th><th>Student details</th><th>Contact</th><th>Status</th><th>Account actions</th><th>Dashboard access</th></tr></thead><tbody>
+  {% for user in users %}
+  {% set account_member = user.member_record %}
+  {% set account_name = account_member.full_name if account_member else user.display_name %}
+  {% set account_prn = account_member.prn if account_member else user.prn %}
+  {% set account_department = account_member.department if account_member else user.department %}
+  {% set account_year = account_member.year if account_member else user.academic_year %}
+  {% set account_division = account_member.division if account_member else user.division %}
+  {% set assigned_teams = assigned_team_labels.get(user.id, [])|join(', ') if user.role in ['mentor', 'coordinator'] else team_labels.get(user.team_id, '—') %}
+  <tr data-account-row data-account-search="{{ user.username }} {{ account_name }} {{ user.role|replace('_',' ') }} {{ assigned_teams }} {{ user.email }} {{ user.phone }} {{ account_prn }} {{ account_department }} {{ account_year }} {{ account_division }}">
+    <td>{{ user.username }}</td><td>{{ account_name or '—' }}</td><td>{{ user.role|replace('_',' ')|title }}</td><td>{{ assigned_teams or 'Not assigned' }}</td>
+    <td><div><strong>PRN:</strong> {{ account_prn or '—' }}</div><div class="small">{{ account_department or '—' }}</div><div class="small muted">{% if account_year %}{{ account_year }}{% else %}Year —{% endif %}{% if account_division %} · Division {{ account_division }}{% else %} · Division —{% endif %}</div></td>
     <td><div class="small">{{ user.email or 'No email' }}</div><div class="small muted">{{ user.phone or 'No phone' }}</div><details class="mt-1"><summary class="btn btn-sm btn-outline-primary">Edit contact</summary><form method="post" action="{{ url_for('main.update_user_contact', user_id=user.id) }}" class="mt-2"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><label class="form-label small" for="user-email-{{ user.id }}">Email</label><input class="form-control form-control-sm mb-2" type="email" id="user-email-{{ user.id }}" name="email" maxlength="150" value="{{ user.email or '' }}"><label class="form-label small" for="user-phone-{{ user.id }}">Phone</label><input class="form-control form-control-sm mb-2" type="tel" id="user-phone-{{ user.id }}" name="phone" maxlength="40" value="{{ user.phone or '' }}"><button class="btn btn-sm btn-primary">Save contact</button></form></details></td>
     <td>{{ 'Active' if user.active else 'Inactive' }}</td>
     <td><form method="post" action="{{ url_for('main.toggle_user', user_id=user.id) }}" class="d-inline"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-sm btn-outline-secondary" {% if user.id == current_user.id %}disabled title="Use a different administrator account to deactivate this account"{% endif %}>{{ 'Deactivate' if user.active else 'Activate' }}</button></form>
@@ -67,6 +84,7 @@
       {% else %}<span class="small muted">Admin account</span>{% endif %}
     </td>
   </tr>{% endfor %}
+  <tr id="account-search-empty" hidden><td colspan="9" class="text-center muted py-4">No accounts match your search.</td></tr>
   </tbody></table></div>
 </section>
 <script>
@@ -77,7 +95,13 @@
   const staffTeamHelp = document.getElementById('staff-team-help');
   const staffTeamOptions = Array.from(document.querySelectorAll('.staff-team-option'));
   const memberFields = document.querySelectorAll('.member-account-field');
-  const memberInputs = [document.getElementById('member-full-name'), document.getElementById('member-prn')];
+  const memberInputs = [
+    document.getElementById('member-full-name'),
+    document.getElementById('member-prn'),
+    document.getElementById('member-department'),
+    document.getElementById('member-year'),
+    document.getElementById('member-division')
+  ];
   function updateAccountFields() {
     const needsTeam = ['team_leader', 'team_member'].includes(accountRole.value);
     const needsStaffTeams = ['mentor', 'coordinator'].includes(accountRole.value);
@@ -115,5 +139,23 @@
   });
   accountRole.addEventListener('change', updateAccountFields);
   updateAccountFields();
+
+  const accountSearch = document.getElementById('account-search');
+  const accountRows = Array.from(document.querySelectorAll('[data-account-row]'));
+  const emptySearchRow = document.getElementById('account-search-empty');
+  const searchResults = document.getElementById('account-search-results');
+  accountSearch.addEventListener('input', () => {
+    const query = accountSearch.value.trim().toLowerCase();
+    let visibleCount = 0;
+    accountRows.forEach((row) => {
+      const matches = row.dataset.accountSearch.toLowerCase().includes(query);
+      row.hidden = !matches;
+      if (matches) visibleCount += 1;
+    });
+    emptySearchRow.hidden = visibleCount > 0;
+    searchResults.textContent = query
+      ? `${visibleCount} of ${accountRows.length} accounts match.`
+      : `Showing ${accountRows.length} accounts.`;
+  });
 </script>
 {% endblock %}

@@ -1,4 +1,4 @@
-{% macro member_registration_form(team, assignments, academic_years, id_prefix, coordinator=false, show_phase=true) %}
+{% macro member_registration_form(team, assignments, id_prefix, coordinator=false, show_phase=true) %}
 <form method="post" action="{{ url_for('main.register_team_member') }}" class="row g-2">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   {% if coordinator %}<input type="hidden" name="team_id" value="{{ team.id }}">{% endif %}
@@ -20,9 +20,15 @@
     </select>
   </div>
   <div class="col-12">
-    <label class="form-label small mb-1" for="{{ id_prefix }}-year">Academic year</label>
+    <label class="form-label small mb-1" for="{{ id_prefix }}-year">Year</label>
     <select class="form-select" id="{{ id_prefix }}-year" name="year" required>
-      {% for academic_year in academic_years %}<option value="{{ academic_year.year }}">{{ academic_year.year }}</option>{% endfor %}
+      {% for year_choice in ['FY','SY','TY','B-Tech'] %}<option value="{{ year_choice }}">{{ year_choice }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="col-12">
+    <label class="form-label small mb-1" for="{{ id_prefix }}-division">Division</label>
+    <select class="form-select" id="{{ id_prefix }}-division" name="division" required>
+      {% for division_choice in ['A','B','C'] %}<option value="{{ division_choice }}">{{ division_choice }}</option>{% endfor %}
     </select>
   </div>
   {% for field,label,placeholder in [('email','Email','student@example.com'),('phone','Mobile number','Mobile number')] %}
@@ -32,7 +38,7 @@
 </form>
 {% endmacro %}
 
-{% macro member_edit_form(member, academic_years, id_prefix) %}
+{% macro member_edit_form(member, id_prefix) %}
 <form method="post" action="{{ url_for('main.update_registered_team_member', member_id=member.id) }}" class="row g-2">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   {% for field,label,placeholder in [('full_name','Full name','Student name'),('prn','PRN number','Unique PRN'),('roll_number','Roll number','Roll number')] %}
@@ -45,9 +51,15 @@
     </select>
   </div>
   <div class="col-12">
-    <label class="form-label small mb-1" for="{{ id_prefix }}-year">Academic year</label>
+    <label class="form-label small mb-1" for="{{ id_prefix }}-year">Year</label>
     <select class="form-select" id="{{ id_prefix }}-year" name="year" required>
-      {% for academic_year in academic_years %}<option value="{{ academic_year.year }}" {% if member.year|string == academic_year.year|string %}selected{% endif %}>{{ academic_year.year }}</option>{% endfor %}
+      {% for year_choice in ['FY','SY','TY','B-Tech'] %}<option value="{{ year_choice }}" {% if member.year == year_choice %}selected{% endif %}>{{ year_choice }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="col-12">
+    <label class="form-label small mb-1" for="{{ id_prefix }}-division">Division</label>
+    <select class="form-select" id="{{ id_prefix }}-division" name="division" required>
+      {% for division_choice in ['A','B','C'] %}<option value="{{ division_choice }}" {% if member.division == division_choice %}selected{% endif %}>{{ division_choice }}</option>{% endfor %}
     </select>
   </div>
   {% for field,label,placeholder in [('email','Email','student@example.com'),('phone','Mobile number','Mobile number')] %}

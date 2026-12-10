@@ -63,6 +63,7 @@ def ensure_member_schema():
     additions = {
         "department": "VARCHAR(100) NOT NULL DEFAULT ''",
         "year": "VARCHAR(30) NOT NULL DEFAULT ''",
+        "division": "VARCHAR(10) NOT NULL DEFAULT ''",
         "user_id": "INTEGER REFERENCES user(id)",
     }
     for column, definition in additions.items():
@@ -70,6 +71,13 @@ def ensure_member_schema():
             db.session.execute(
                 text(f"ALTER TABLE team_member ADD COLUMN {column} {definition}")
             )
+    team_columns = {
+        column["name"] for column in inspect(db.engine).get_columns("team")
+    }
+    if "division" not in team_columns:
+        db.session.execute(
+            text("ALTER TABLE team ADD COLUMN division VARCHAR(10) NOT NULL DEFAULT ''")
+        )
     evaluation_columns = {
         column["name"] for column in inspect(db.engine).get_columns("evaluation")
     }
@@ -107,6 +115,7 @@ def ensure_user_profile_schema():
         "roll_number": "VARCHAR(40) NOT NULL DEFAULT ''",
         "department": "VARCHAR(100) NOT NULL DEFAULT ''",
         "academic_year": "VARCHAR(30) NOT NULL DEFAULT ''",
+        "division": "VARCHAR(10) NOT NULL DEFAULT ''",
     }
     for column, definition in additions.items():
         if column not in user_columns:

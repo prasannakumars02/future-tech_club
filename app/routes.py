@@ -30,6 +30,7 @@ from flask import Blueprint, render_template, redirect, url_for, request, flash,
 from flask_login import login_user, logout_user, login_required, current_user
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 from sqlalchemy import and_, literal, or_, select, union_all
+from sqlalchemy.orm import selectinload
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.schema import CreateTable
 from reportlab.lib import colors
@@ -3368,32 +3369,34 @@ def end_admin_impersonation():
 @login_required
 def account_profile():
     member = current_user.member_record if current_user.role == "team_member" else None
+    has_student_profile = (
+        current_user.role in {"team_leader", "coordinator"} or member is not None
+    )
     profile_prn = member.prn if member else current_user.prn
     profile_roll_number = member.roll_number if member else current_user.roll_number
-    profile_department = member.department if member else current_user.department
     profile_year = member.year if member else current_user.academic_year
+    profile_division = member.division if member else current_user.division
     profile_teams = (
         [db.session.get(Team, current_user.team_id)]
         if current_user.team_id
         else assigned_teams_for_user(current_user)
     )
     profile_teams = [team for team in profile_teams if team]
-    academic_years = AcademicYear.query.order_by(AcademicYear.year.desc()).all()
     profile_context = {
         "member": member,
         "profile_teams": profile_teams,
-        "academic_years": academic_years,
         "profile_prn": profile_prn,
         "profile_roll_number": profile_roll_number,
-        "profile_department": profile_department,
         "profile_year": profile_year,
+        "profile_division": profile_division,
     }
     if request.method == "POST":
         display_name = request.form.get("display_name", "").strip()
         prn = request.form.get("prn", "").strip().upper()
         roll_number = request.form.get("roll_number", "").strip()
         department = request.form.get("department", "").strip()
-        academic_year = request.form.get("year", "").strip()
+        year_choice = request.form.get("year", "").strip()
+        division = request.form.get("division", "").strip()
         email = request.form.get("email", "").strip()
         phone = request.form.get("phone", "").strip()
         if not display_name or len(display_name) > 150:
@@ -3420,21 +3423,23 @@ def account_profile():
             return render_template(
                 "auth/profile.html", **profile_context
             ), 400
-        if department and department != "Computer Science and Engineering":
+        if has_student_profile and department != "Computer Science and Engineering":
             flash("Department must be Computer Science and Engineering.", "danger")
             return render_template(
                 "auth/profile.html", **profile_context
             ), 400
-        try:
-            selected_academic_year = int(academic_year) if academic_year else None
-        except ValueError:
-            selected_academic_year = None
-        if academic_year and (
-            selected_academic_year is None
-            or AcademicYear.query.filter_by(year=selected_academic_year).first()
-            is None
-        ):
-            flash("Select an academic year created by the admin.", "danger")
+        if has_student_profile and year_choice not in {"FY", "SY", "TY", "B-Tech"}:
+            flash("Select a valid year: FY, SY, TY, or B-Tech.", "danger")
+            return render_template(
+                "auth/profile.html", **profile_context
+            ), 400
+        if has_student_profile and division not in {"A", "B", "C"}:
+            flash("Select a valid division: A, B, or C.", "danger")
+            return render_template(
+                "auth/profile.html", **profile_context
+            ), 400
+        if len(roll_number) > 40:
+            flash("Roll number must be at most 40 characters.", "danger")
             return render_template(
                 "auth/profile.html", **profile_context
             ), 400
@@ -3457,17 +3462,15 @@ def account_profile():
                 member.prn = prn
             member.email = email
             member.phone = phone
-            for field, limit in (("roll_number", 40), ("department", 100), ("year", 30)):
-                value = request.form.get(field, "").strip()
-                if len(value) > limit:
-                    flash(
-                        f"{field.replace('_', ' ').title()} must be at most {limit} characters.",
-                        "danger",
-                    )
-                    return render_template(
-                        "auth/profile.html", **profile_context
-                    ), 400
-                setattr(member, field, value)
+            member.roll_number = roll_number
+            member.department = department
+            member.year = year_choice
+            member.division = division
+            current_user.prn = member.prn
+            current_user.roll_number = roll_number
+            current_user.department = department
+            current_user.academic_year = year_choice
+            current_user.division = division
         elif current_user.role in {"team_leader", "coordinator"}:
             existing_member_prn = (
                 TeamMember.query.filter(
@@ -3491,7 +3494,8 @@ def account_profile():
             current_user.prn = prn
             current_user.roll_number = roll_number
             current_user.department = department
-            current_user.academic_year = academic_year
+            current_user.academic_year = year_choice
+            current_user.division = division
         if current_user.role == "team_leader" and current_user.team_id:
             team = db.session.get(Team, current_user.team_id)
             if team:
@@ -4358,7 +4362,16 @@ def admin_teams():
         team.email = request.form.get("email", "")
         team.phone = request.form.get("phone", "")
         team.department = request.form.get("department", "")
-        team.year = request.form.get("year", "")
+        team_year = request.form.get("year", "").strip()
+        team_division = request.form.get("division", "").strip()
+        if team.department != "Computer Science and Engineering":
+            abort(400, description="Department must be Computer Science and Engineering.")
+        if team_year not in {"FY", "SY", "TY", "B-Tech"}:
+            abort(400, description="Select a valid year: FY, SY, TY, or B-Tech.")
+        if team_division not in {"A", "B", "C"}:
+            abort(400, description="Select a valid division: A, B, or C.")
+        team.year = team_year
+        team.division = team_division
         domain_id = request.form.get("domain_id", "")
         if domain_id:
             try:
@@ -4897,6 +4910,9 @@ def admin_users():
                 elif role == "team_member":
                     full_name = request.form.get("full_name", "").strip()
                     prn = request.form.get("prn", "").strip().upper()
+                    department = request.form.get("department", "").strip()
+                    student_year = request.form.get("year", "").strip()
+                    division = request.form.get("division", "").strip()
                     existing_prn = TeamMember.query.filter(
                         db.func.upper(TeamMember.prn) == prn
                     ).first()
@@ -4909,8 +4925,20 @@ def admin_users():
                         or existing_prn.user_id != existing_user.id
                     ):
                         flash("That PRN is already registered to a team.", "danger")
+                    elif department != "Computer Science and Engineering":
+                        flash("Department must be Computer Science and Engineering.", "danger")
+                    elif student_year not in {"FY", "SY", "TY", "B-Tech"}:
+                        flash("Select a valid year: FY, SY, TY, or B-Tech.", "danger")
+                    elif division not in {"A", "B", "C"}:
+                        flash("Select a valid division: A, B, or C.", "danger")
                     else:
-                        member_values = (full_name, prn)
+                        member_values = (
+                            full_name,
+                            prn,
+                            department,
+                            student_year,
+                            division,
+                        )
                 if team and (role != "team_member" or member_values):
                     user = prepare_account(team.id)
                     if not display_name:
@@ -4918,11 +4946,18 @@ def admin_users():
                             member_values[0] if member_values else username
                         )
                     if member_values:
+                        user.prn = member_values[1]
+                        user.department = member_values[2]
+                        user.academic_year = member_values[3]
+                        user.division = member_values[4]
                         db.session.add(
                             TeamMember(
                                 team_id=team.id,
                                 full_name=member_values[0],
                                 prn=member_values[1],
+                                department=member_values[2],
+                                year=member_values[3],
+                                division=member_values[4],
                                 email=email,
                                 phone=phone,
                                 user=user,
@@ -4978,7 +5013,7 @@ def admin_users():
                     "success",
                 )
         return redirect(url_for("main.admin_users"))
-    users = User.query.order_by(User.id).all()
+    users = User.query.options(selectinload(User.member_record)).order_by(User.id).all()
     teams = Team.query.order_by(Team.team_code).all()
     team_labels = {team.id: team.team_code for team in teams}
     assigned_team_labels = {}
@@ -5142,7 +5177,6 @@ def team_dashboard():
             team.domain_id and domain_result_published(team.domain_id)
         ),
         final_leaderboard_published=final_results_available,
-        academic_years=AcademicYear.query.order_by(AcademicYear.year.desc()).all(),
     )
 
 @main.route("/team/update", methods=["POST"])
@@ -5156,12 +5190,27 @@ def team_update():
     if not team_name or len(team_name) > 150:
         flash("Team name must contain 1 to 150 characters.", "danger")
         return redirect(url_for("main.team_dashboard"))
+    department = request.form.get("department", "").strip()
+    year_choice = request.form.get("year", "").strip()
+    division = request.form.get("division", "").strip()
+    if department != "Computer Science and Engineering":
+        flash("Department must be Computer Science and Engineering.", "danger")
+        return redirect(url_for("main.team_dashboard"))
+    if year_choice not in {"FY", "SY", "TY", "B-Tech"}:
+        flash("Select a valid year: FY, SY, TY, or B-Tech.", "danger")
+        return redirect(url_for("main.team_dashboard"))
+    if division not in {"A", "B", "C"}:
+        flash("Select a valid division: A, B, or C.", "danger")
+        return redirect(url_for("main.team_dashboard"))
     team.name = team_name
     for field in ["leader_name","phone","department","year","project_title","abstract","problem_statement","objectives","technologies"]:
         value = request.form.get(field, getattr(team, field))
         if field in {"abstract", "problem_statement", "objectives", "technologies"}:
             value = str(sanitize_rich_text(value))
         setattr(team, field, value)
+    team.department = department
+    team.year = year_choice
+    team.division = division
     log("Team updated own profile", team.team_code)
     db.session.commit()
     flash("Your team and project details were updated.", "success")
@@ -5248,6 +5297,7 @@ def register_team_member():
     roll_number = request.form.get("roll_number", "").strip()
     department = request.form.get("department", "").strip()
     year = request.form.get("year", "").strip()
+    division = request.form.get("division", "").strip()
     email = request.form.get("email", "").strip()
     phone = request.form.get("phone", "").strip()
     if not full_name or len(full_name) > 150:
@@ -5259,20 +5309,17 @@ def register_team_member():
     if department != "Computer Science and Engineering":
         flash("Department must be Computer Science and Engineering.", "danger")
         return redirect(registration_dashboard())
-    try:
-        academic_year = int(year)
-    except (TypeError, ValueError):
-        academic_year = None
-    if (
-        academic_year is None
-        or AcademicYear.query.filter_by(year=academic_year).first() is None
-    ):
-        flash("Select an academic year created by the admin.", "danger")
+    if year not in {"FY", "SY", "TY", "B-Tech"}:
+        flash("Select a valid year: FY, SY, TY, or B-Tech.", "danger")
+        return redirect(registration_dashboard())
+    if division not in {"A", "B", "C"}:
+        flash("Select a valid division: A, B, or C.", "danger")
         return redirect(registration_dashboard())
     if (
         len(roll_number) > 40
         or len(department) > 100
         or len(year) > 30
+        or len(division) > 10
         or len(email) > 150
         or len(phone) > 40
     ):
@@ -5293,7 +5340,12 @@ def register_team_member():
         display_name=full_name,
         email=email,
         phone=phone,
+        prn=prn,
+        roll_number=roll_number,
+        department=department,
         team_id=team.id,
+        academic_year=year,
+        division=division,
     )
     account.set_password(password)
     member = TeamMember(
@@ -5303,6 +5355,7 @@ def register_team_member():
         roll_number=roll_number,
         department=department,
         year=year,
+        division=division,
         email=email,
         phone=phone,
         user=account,
@@ -5338,7 +5391,6 @@ def register_team_member():
         .order_by(ProjectVideo.uploaded_at.desc()).all(),
         score_details=approved_team_score_details(team),
         new_member_credentials=credentials,
-        academic_years=AcademicYear.query.order_by(AcademicYear.year.desc()).all(),
     )
 
 
@@ -5363,7 +5415,8 @@ def update_registered_team_member(member_id):
     prn = request.form.get("prn", "").strip().upper()
     roll_number = request.form.get("roll_number", "").strip()
     department = request.form.get("department", "").strip()
-    academic_year = request.form.get("year", "").strip()
+    year_choice = request.form.get("year", "").strip()
+    division = request.form.get("division", "").strip()
     email = request.form.get("email", "").strip()
     phone = request.form.get("phone", "").strip()
     if not full_name or len(full_name) > 150:
@@ -5387,15 +5440,15 @@ def update_registered_team_member(member_id):
             if current_user.role == "team_leader"
             else url_for("main.simple_dashboard", role="Coordinator")
         )
-    try:
-        selected_academic_year = int(academic_year)
-    except ValueError:
-        selected_academic_year = None
-    if (
-        selected_academic_year is None
-        or AcademicYear.query.filter_by(year=selected_academic_year).first() is None
-    ):
-        flash("Select an academic year created by the admin.", "danger")
+    if year_choice not in {"FY", "SY", "TY", "B-Tech"}:
+        flash("Select a valid year: FY, SY, TY, or B-Tech.", "danger")
+        return redirect(
+            url_for("main.team_dashboard")
+            if current_user.role == "team_leader"
+            else url_for("main.simple_dashboard", role="Coordinator")
+        )
+    if division not in {"A", "B", "C"}:
+        flash("Select a valid division: A, B, or C.", "danger")
         return redirect(
             url_for("main.team_dashboard")
             if current_user.role == "team_leader"
@@ -5405,6 +5458,7 @@ def update_registered_team_member(member_id):
         len(roll_number) > 40
         or len(email) > 150
         or len(phone) > 40
+        or len(division) > 10
     ):
         flash("One or more member details are too long. Check the form and try again.", "danger")
         return redirect(
@@ -5428,13 +5482,19 @@ def update_registered_team_member(member_id):
     member.prn = prn
     member.roll_number = roll_number
     member.department = department
-    member.year = academic_year
+    member.year = year_choice
+    member.division = division
     member.email = email
     member.phone = phone
     if member.user:
         member.user.display_name = full_name
+        member.user.prn = prn
+        member.user.roll_number = roll_number
+        member.user.department = department
         member.user.email = email
         member.user.phone = phone
+        member.user.academic_year = year_choice
+        member.user.division = division
     log("Updated a registered team member", team.team_code)
     db.session.commit()
     flash("Member details updated.", "success")
@@ -7386,11 +7446,13 @@ def update_member_profile():
     member = current_user.member_record
     if not member:
         abort(403)
+    profile_values = {}
     for field, limit in (
         ("full_name", 150),
         ("roll_number", 40),
         ("department", 100),
         ("year", 30),
+        ("division", 10),
         ("email", 150),
         ("phone", 40),
     ):
@@ -7398,10 +7460,25 @@ def update_member_profile():
         if len(value) > limit or (field == "full_name" and not value):
             flash(f"Check the {field.replace('_', ' ')} value and try again.", "danger")
             return redirect(url_for("main.member_dashboard"))
+        profile_values[field] = value
+    if profile_values["department"] != "Computer Science and Engineering":
+        flash("Department must be Computer Science and Engineering.", "danger")
+        return redirect(url_for("main.member_dashboard"))
+    if profile_values["year"] not in {"FY", "SY", "TY", "B-Tech"}:
+        flash("Select a valid year: FY, SY, TY, or B-Tech.", "danger")
+        return redirect(url_for("main.member_dashboard"))
+    if profile_values["division"] not in {"A", "B", "C"}:
+        flash("Select a valid division: A, B, or C.", "danger")
+        return redirect(url_for("main.member_dashboard"))
+    for field, value in profile_values.items():
         setattr(member, field, value)
     current_user.display_name = member.full_name
     current_user.email = member.email
     current_user.phone = member.phone
+    current_user.roll_number = member.roll_number
+    current_user.department = member.department
+    current_user.academic_year = member.year
+    current_user.division = member.division
     log("Updated own student profile")
     db.session.commit()
     flash("Your student profile has been updated.", "success")
@@ -7470,7 +7547,7 @@ def simple_dashboard(role):
             for team in teams
         },
         certificates=certificates_for_user(current_user),
-        academic_years=AcademicYear.query.order_by(AcademicYear.year.desc()).all(),
+
         new_member_credentials=session.pop("new_member_credentials", None),
     )
 

@@ -38,16 +38,22 @@
         </div>
         <div class="col-md-6">
           <label class="form-label" for="profile-department">Department</label>
-          <select class="form-select" id="profile-department" name="department">
-            <option value="">Select department</option>
-            <option value="Computer Science and Engineering" {% if profile_department == 'Computer Science and Engineering' %}selected{% endif %}>Computer Science and Engineering</option>
+          <select class="form-select" id="profile-department" name="department" required>
+            <option value="Computer Science and Engineering" selected>Computer Science and Engineering</option>
           </select>
         </div>
         <div class="col-md-6">
-          <label class="form-label" for="profile-year">Academic year</label>
-          <select class="form-select" id="profile-year" name="year">
-            <option value="">Select academic year</option>
-            {% for academic_year in academic_years %}<option value="{{ academic_year.year }}" {% if profile_year|string == academic_year.year|string %}selected{% endif %}>{{ academic_year.year }}</option>{% endfor %}
+          <label class="form-label" for="profile-year">Year</label>
+          <select class="form-select" id="profile-year" name="year" required>
+            <option value="">Select year</option>
+            {% for year_choice in ['FY','SY','TY','B-Tech'] %}<option value="{{ year_choice }}" {% if profile_year == year_choice %}selected{% endif %}>{{ year_choice }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="col-md-6">
+          <label class="form-label" for="profile-division">Division</label>
+          <select class="form-select" id="profile-division" name="division" required>
+            <option value="">Select division</option>
+            {% for division_choice in ['A','B','C'] %}<option value="{{ division_choice }}" {% if profile_division == division_choice %}selected{% endif %}>{{ division_choice }}</option>{% endfor %}
           </select>
         </div>
         {% endif %}
