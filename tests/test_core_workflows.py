@@ -2739,7 +2739,20 @@ class CoreWorkflowTests(unittest.TestCase):
                 display_name="Assigned Domain Judge",
             )
             judge.set_password("JudgePassword123!")
-            db.session.add_all([member, member_user, mentor, coordinator, judge])
+            draft_judge = User(
+                username="draft_domain_judge",
+                role="judge",
+                display_name="Draft Domain Judge",
+            )
+            draft_judge.set_password("DraftJudgePassword123!")
+            db.session.add_all([
+                member,
+                member_user,
+                mentor,
+                coordinator,
+                judge,
+                draft_judge,
+            ])
             db.session.flush()
             member.user = member_user
             if not PhaseUserAssignment.query.filter_by(
@@ -2795,6 +2808,13 @@ class CoreWorkflowTests(unittest.TestCase):
                     finalized=True,
                     approved=True,
                 ),
+                PhaseJudgeEvaluation(
+                    phase_team_assignment_id=phase_assignment.id,
+                    judge_id=draft_judge.id,
+                    total=55,
+                    finalized=True,
+                    approved=False,
+                ),
             ])
             domain_id = domain.id
             public_assignment_id = phase_assignment.id
@@ -2828,8 +2848,10 @@ class CoreWorkflowTests(unittest.TestCase):
         )
         self.assertNotIn(b"Leader account:", public_page.data)
         self.assertIn(b"Scores", public_page.data)
+        self.assertIn(b"36.0 / 40", public_page.data)
         self.assertIn(b"33.0 / 60", public_page.data)
-        self.assertIn(b"Admin:</strong> Waiting", public_page.data)
+        self.assertIn(b"69.0 / 100", public_page.data)
+        self.assertNotIn(b"55.0 / 60", public_page.data)
         self.assertIn(b"Mentor:</strong> Waiting", public_page.data)
         self.assertNotIn(b"PRIVATEPRN01", public_page.data)
         self.assertNotIn(b"domain_member", public_page.data)
@@ -2853,9 +2875,9 @@ class CoreWorkflowTests(unittest.TestCase):
         self.assertIn(b"Assigned Domain Mentor", admin_page.data)
         self.assertIn(b"Assigned Domain Coordinator", admin_page.data)
         self.assertIn(b"Assigned Domain Judge", admin_page.data)
+        self.assertIn(b"36.0 / 40", admin_page.data)
         self.assertIn(b"33.0 / 60", admin_page.data)
-        self.assertIn(b"Admin:</strong> Waiting", admin_page.data)
-        self.assertNotIn(b"36.0 / 40", admin_page.data)
+        self.assertIn(b"69.0 / 100", admin_page.data)
 
         detail_page = self.app.test_client().get(
             f"/projects/public/{public_assignment_id}"

@@ -63,6 +63,7 @@
       {% for proposal in detail.mentor_scores %}
       <p class="mb-1"><strong>Mentor {{ proposal.mentor.display_name or proposal.mentor.username }}:</strong> {% if proposal.status == 'Approved' %}{{ '%.1f'|format(proposal.total) }} / 40 · Approved{% else %}Waiting{% endif %}</p>
       {% else %}<p class="mb-1"><strong>Mentor:</strong> Waiting</p>{% endfor %}
+      <p class="mb-1"><strong>Total:</strong> {% if detail.approved_total is not none %}{{ '%.1f'|format(detail.approved_total) }} / 100 · Approved{% else %}Waiting for approved 40 + 60 marks{% endif %}</p>
     </div>
   </div>
   {% if project.problem_statement_files %}

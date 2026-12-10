@@ -3115,6 +3115,7 @@ def public_domain_details(domain_id):
         judge_assignments = JudgeAssignment.query.filter_by(
             team_id=team.id
         ).all()
+        approved_scores = approved_team_score_details(team, phase.id)
         detail.update(
             mentor_assignments=mentor_assignments,
             coordinator_assignments=coordinator_assignments,
@@ -3124,15 +3125,10 @@ def public_domain_details(domain_id):
                 item.judge.display_name or item.judge.username
                 for item in judge_assignments
             ],
-            evaluations=Evaluation.query.filter_by(
-                team_id=team.id
-            ).order_by(Evaluation.submitted_at.desc()).all(),
-            admin_score=AdminEvaluation.query.filter_by(
-                team_id=team.id
-            ).first(),
-            mentor_scores=MentorEvaluation.query.filter_by(
-                team_id=team.id
-            ).order_by(MentorEvaluation.submitted_at.desc()).all(),
+            evaluations=approved_scores["judges"],
+            admin_score=approved_scores["admin_score"],
+            mentor_scores=approved_scores["mentor_scores"],
+            approved_total=approved_scores["total"],
         )
         team_details.append(detail)
     return render_template(
