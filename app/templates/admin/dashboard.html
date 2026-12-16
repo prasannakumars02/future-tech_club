@@ -12,9 +12,20 @@
   <div class="d-flex flex-wrap gap-2">
     <a class="btn btn-primary" href="{{ url_for('main.certificates') }}">Certificates</a>
     <a class="btn btn-primary" href="{{ url_for('main.admin_project_cycles') }}">Manage years & phases</a>
+    <a class="btn btn-primary" href="{{ url_for('main.account_history') }}">View user activity</a>
     <a class="btn btn-primary" href="{{ url_for('main.admin_monitor') }}">Open team monitor <span aria-hidden="true">→</span></a>
   </div>
 </div>
+<section class="surface-card mb-4">
+  <div class="section-heading mt-0">
+    <div><h3>Login activity</h3><p>Distinct accounts with at least one successful login. Open activity history to see who did what and when.</p></div>
+    <a class="btn btn-outline-primary" href="{{ url_for('main.account_history') }}">View activity history</a>
+  </div>
+  <div class="row g-3">
+    <div class="col-sm-6"><div class="stat"><h2>{{ student_login_count }}</h2><div class="stat-label">Students logged in</div></div></div>
+    <div class="col-sm-6"><div class="stat"><h2>{{ faculty_login_count }}</h2><div class="stat-label">Faculty logged in</div></div></div>
+  </div>
+</section>
 <section class="surface-card mb-4">
   <div class="section-heading mt-0"><div><h3>Year & phase dashboard</h3><p>Choose a workspace to view its groups, project details, photos, and approved scores.</p></div></div>
   <form method="get" class="row align-items-end g-3 mb-3">

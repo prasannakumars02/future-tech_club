@@ -2530,6 +2530,72 @@ class CoreWorkflowTests(unittest.TestCase):
         self.assertIn(b"FT_01", response.data)
         self.assertIn(b"FT_02", response.data)
 
+    def test_admin_dashboard_shows_distinct_student_and_faculty_logins(self):
+        with self.app.app_context():
+            teams = Team.query.filter(
+                Team.team_code.in_(["FT_01", "FT_02"])
+            ).order_by(Team.team_code).all()
+            student = User(
+                username="login_count_student",
+                role="team_member",
+                display_name="Login Count Student",
+                team_id=teams[0].id,
+            )
+            leader = User(
+                username="login_count_leader",
+                role="team_leader",
+                display_name="Login Count Leader",
+                team_id=teams[0].id,
+            )
+            mentor = User(
+                username="login_count_mentor",
+                role="mentor",
+                display_name="Login Count Mentor",
+            )
+            coordinator = User(
+                username="login_count_coordinator",
+                role="coordinator",
+                display_name="Login Count Coordinator",
+            )
+            judge = User(
+                username="login_count_judge",
+                role="judge",
+                display_name="Login Count Judge",
+            )
+            accounts = [student, leader, mentor, coordinator, judge]
+            for account in accounts:
+                account.set_password("LoginCountTest123!")
+            db.session.add_all(accounts)
+            db.session.flush()
+            db.session.add_all([
+                AuditLog(user_id=student.id, action="Logged in"),
+                AuditLog(user_id=student.id, action="Logged in"),
+                AuditLog(user_id=leader.id, action="Logged in"),
+                AuditLog(user_id=mentor.id, action="Logged in"),
+                AuditLog(user_id=coordinator.id, action="Logged in"),
+                AuditLog(user_id=judge.id, action="Logged in"),
+            ])
+            db.session.commit()
+
+        self.assertEqual(self.login("admin", "Admin@12345!").status_code, 302)
+        dashboard = self.client.get("/admin")
+        self.assertEqual(dashboard.status_code, 200)
+        self.assertIn(b"View user activity", dashboard.data)
+        self.assertIn(b'href="/account/history"', dashboard.data)
+        self.assertIn(
+            b'<h2>2</h2><div class="stat-label">Students logged in</div>',
+            dashboard.data,
+        )
+        self.assertIn(
+            b'<h2>3</h2><div class="stat-label">Faculty logged in</div>',
+            dashboard.data,
+        )
+        activity = self.client.get("/account/history")
+        self.assertEqual(activity.status_code, 200)
+        self.assertIn(b"User activity history", activity.data)
+        self.assertIn(b"Login Count Student", activity.data)
+        self.assertIn(b"Logged in", activity.data)
+
     def test_admin_can_download_complete_backup_with_database_exports_and_uploads(self):
         with self.app.app_context():
             team = Team.query.filter_by(team_code="FT_01").one()

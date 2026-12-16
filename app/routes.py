@@ -3742,10 +3742,31 @@ def admin_dashboard():
         )
         for assignment in selected_phase_assignments
     }
+    logged_in_user_ids = (
+        db.session.query(AuditLog.user_id)
+        .filter(
+            AuditLog.action == "Logged in",
+            AuditLog.user_id.is_not(None),
+        )
+        .distinct()
+        .subquery()
+    )
+    student_login_count = (
+        User.query.join(logged_in_user_ids, User.id == logged_in_user_ids.c.user_id)
+        .filter(User.role.in_(("team_leader", "team_member")))
+        .count()
+    )
+    faculty_login_count = (
+        User.query.join(logged_in_user_ids, User.id == logged_in_user_ids.c.user_id)
+        .filter(User.role.in_(("mentor", "coordinator", "judge")))
+        .count()
+    )
     nominations_generated = db.session.get(SiteSetting, "nominations_generated")
     return render_template("admin/dashboard.html",
         teams=Team.query.count(), users=User.query.count(),
         members=TeamMember.query.count(), videos=ProjectVideo.query.count(),
+        student_login_count=student_login_count,
+        faculty_login_count=faculty_login_count,
         pending=Team.query.filter_by(registration_status="Pending").count(),
         evaluations=Evaluation.query.filter_by(finalized=True).count(),
         pending_judge_evaluations=Evaluation.query.filter_by(
