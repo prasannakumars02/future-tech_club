@@ -2570,6 +2570,11 @@ class CoreWorkflowTests(unittest.TestCase):
             db.session.add_all([
                 AuditLog(user_id=student.id, action="Logged in"),
                 AuditLog(user_id=student.id, action="Logged in"),
+                AuditLog(
+                    user_id=student.id,
+                    action="Logged in",
+                    created_at=datetime(2026, 12, 16, 10, 0),
+                ),
                 AuditLog(user_id=leader.id, action="Logged in"),
                 AuditLog(user_id=mentor.id, action="Logged in"),
                 AuditLog(user_id=coordinator.id, action="Logged in"),
@@ -2595,6 +2600,7 @@ class CoreWorkflowTests(unittest.TestCase):
         self.assertIn(b"User activity history", activity.data)
         self.assertIn(b"Login Count Student", activity.data)
         self.assertIn(b"Logged in", activity.data)
+        self.assertIn(b"16 Dec 2026, 03:30 PM IST", activity.data)
 
     def test_admin_can_download_complete_backup_with_database_exports_and_uploads(self):
         with self.app.app_context():

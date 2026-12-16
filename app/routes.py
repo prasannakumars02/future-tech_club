@@ -20,7 +20,7 @@ import urllib.error
 import urllib.request
 import zipfile
 import xml.etree.ElementTree as ET
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from email.message import EmailMessage
 from functools import wraps
 from html import escape
@@ -3601,9 +3601,18 @@ def account_history():
             })
         ).all()
     } if any(row["user_id"] is not None for row in history_rows) else {}
+    india_timezone = timezone(timedelta(hours=5, minutes=30))
+
+    def as_india_time(value):
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        return value.astimezone(india_timezone)
+
     history = [
         {
-            "created_at": row["created_at"],
+            "created_at": as_india_time(row["created_at"]),
             "kind": row["kind"],
             "title": row["title"],
             "details": row["details"] or "",

@@ -31,7 +31,7 @@
   <div class="small muted mb-2">Page {{ page }} of {{ page_count }}</div>
   <div class="table-responsive mt-3">
     <table class="table align-middle">
-      <thead><tr>{% if administrator and not selected_user %}<th>User</th>{% endif %}<th>Type</th><th>Activity / notification</th><th>Details</th><th>Time</th></tr></thead>
+      <thead><tr>{% if administrator and not selected_user %}<th>User</th>{% endif %}<th>Type</th><th>Activity / notification</th><th>Details</th><th>Time (IST)</th></tr></thead>
       <tbody>
       {% for item in history %}
       <tr>
@@ -39,7 +39,7 @@
         <td><span class="badge text-bg-{{ 'info' if item.kind == 'Notification' else 'secondary' }}">{{ item.kind }}</span></td>
         <td>{{ item.title }}</td>
         <td>{{ item.details or '—' }}</td>
-        <td>{{ item.created_at.strftime('%d %b %Y, %I:%M %p') if item.created_at else '—' }}</td>
+        <td>{{ item.created_at.strftime('%d %b %Y, %I:%M %p IST') if item.created_at else '—' }}</td>
       </tr>
       {% else %}
       <tr><td colspan="{{ 5 if administrator and not selected_user else 4 }}"><div class="empty-state">No history is available yet.</div></td></tr>
