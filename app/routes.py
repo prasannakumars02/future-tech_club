@@ -97,6 +97,18 @@ def enforce_admin_impersonation():
             "main.upgrade_admin_impersonation",
         }
     ):
+        if request.endpoint == "main.start_admin_impersonation":
+            requested_target_id = (request.view_args or {}).get("user_id")
+            if (
+                request.form.get("mode") == "full_access"
+                and requested_target_id == session.get("admin_impersonation_target_id")
+            ):
+                return upgrade_admin_impersonation()
+            flash(
+                "A view-only session is already active. Return to Admin before opening another account.",
+                "warning",
+            )
+            return redirect(url_for("main.dashboard"))
         abort(403, description="This admin impersonation session is view-only.")
     return None
 

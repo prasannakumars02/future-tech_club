@@ -1429,6 +1429,134 @@ class CoreWorkflowTests(unittest.TestCase):
         self.assertEqual(admin_page.status_code, 200)
         self.assertIn(b"Assign it to a team before opening its dashboard", admin_page.data)
 
+    def test_full_access_impersonation_opens_assigned_student_and_staff_dashboards(self):
+        with self.app.app_context():
+            team = Team.query.filter_by(team_code="FT_01").one()
+            targets = [
+                User(
+                    username="impersonation_leader",
+                    role="team_leader",
+                    team_id=team.id,
+                    display_name="Impersonation Leader",
+                ),
+                User(
+                    username="impersonation_student",
+                    role="team_member",
+                    team_id=team.id,
+                    display_name="Impersonation Student",
+                ),
+                User(
+                    username="impersonation_mentor",
+                    role="mentor",
+                    display_name="Impersonation Mentor",
+                ),
+                User(
+                    username="impersonation_coordinator",
+                    role="coordinator",
+                    display_name="Impersonation Coordinator",
+                ),
+            ]
+            for target in targets:
+                target.set_password("ImpersonationPassword123!")
+            db.session.add_all(targets)
+            db.session.flush()
+            db.session.add_all([
+                MentorTeamAssignment(
+                    mentor_id=targets[2].id,
+                    team_id=team.id,
+                ),
+                CoordinatorTeamAssignment(
+                    coordinator_id=targets[3].id,
+                    team_id=team.id,
+                ),
+            ])
+            target_ids = [target.id for target in targets]
+            db.session.commit()
+
+        self.assertEqual(self.login("admin", "Admin@12345!").status_code, 302)
+        for target_id in target_ids:
+            response = self.client.post(
+                f"/admin/users/{target_id}/impersonate",
+                data={"mode": "full_access"},
+                follow_redirects=True,
+            )
+            self.assertEqual(response.status_code, 200)
+            self.assertIn(b"Admin impersonation", response.data)
+            self.assertIn(b"full access", response.data.lower())
+            returned = self.client.post(
+                "/admin/impersonation/end",
+                follow_redirects=True,
+            )
+            self.assertEqual(returned.status_code, 200)
+            self.assertIn(b"Exhibition dashboard", returned.data)
+
+    def test_stale_admin_account_action_upgrades_same_view_only_target(self):
+        with self.app.app_context():
+            targets = [
+                User(username="view_only_target", role="mentor", active=True),
+                User(username="other_view_only_target", role="coordinator", active=True),
+            ]
+            for target in targets:
+                target.set_password("ImpersonationPassword123!")
+            db.session.add_all(targets)
+            db.session.commit()
+            target_ids = [target.id for target in targets]
+
+        self.assertEqual(self.login("admin", "Admin@12345!").status_code, 302)
+        view_only = self.client.post(
+            f"/admin/users/{target_ids[0]}/impersonate",
+            data={"mode": "view_only"},
+            follow_redirects=True,
+        )
+        self.assertEqual(view_only.status_code, 200)
+        self.assertIn(b"view only", view_only.data.lower())
+
+        stale_admin_action = self.client.post(
+            f"/admin/users/{target_ids[0]}/impersonate",
+            data={"mode": "full_access"},
+            follow_redirects=True,
+        )
+        self.assertEqual(stale_admin_action.status_code, 200)
+        self.assertIn(b"full access", stale_admin_action.data.lower())
+        with self.client.session_transaction() as browser_session:
+            self.assertEqual(
+                browser_session["admin_impersonation_target_id"],
+                target_ids[0],
+            )
+            self.assertEqual(
+                browser_session["admin_impersonation_mode"],
+                "full_access",
+            )
+
+        self.assertEqual(
+            self.client.post("/admin/impersonation/end").status_code,
+            302,
+        )
+        self.assertEqual(self.client.get("/admin").status_code, 200)
+        self.assertEqual(
+            self.client.post(
+                f"/admin/users/{target_ids[0]}/impersonate",
+                data={"mode": "view_only"},
+            ).status_code,
+            302,
+        )
+        other_account_action = self.client.post(
+            f"/admin/users/{target_ids[1]}/impersonate",
+            data={"mode": "full_access"},
+            follow_redirects=True,
+        )
+        self.assertEqual(other_account_action.status_code, 200)
+        self.assertIn(b"Return to Admin", other_account_action.data)
+        with self.client.session_transaction() as browser_session:
+            self.assertEqual(
+                browser_session["admin_impersonation_target_id"],
+                target_ids[0],
+            )
+            self.assertEqual(
+                browser_session["admin_impersonation_mode"],
+                "view_only",
+            )
+
     def test_team_project_details_keep_rich_text_and_remove_unsafe_html(self):
         project_details = (
             '<p style="text-align: center; position: fixed; color: rgb(1, 2, 3)">'
