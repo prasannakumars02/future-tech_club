@@ -55,7 +55,8 @@ from .models import (
     User, Team, TeamMember, TeamMemberChangeRequest, Domain, Evaluation,
     AdminEvaluation, MentorEvaluation, TeamTask, WorkTask, WorkTaskAssignment,
     TaskDeadlineReminder, TeamChatMessage, AdminChatMessage, Nomination, ProjectVideo,
-    TeamSubmission, TeamProblemStatement, Winner, DomainResultPublication,
+    TeamSubmission, TeamProblemStatement, TeamProblemStatementContent,
+    Winner, DomainResultPublication,
     UserNotification, CertificateType, CertificateTemplate, Certificate,
     Announcement, AuditLog, JudgeAssignment, MentorTeamAssignment,
     CoordinatorDomainAssignment, CoordinatorTeamAssignment, LoginAttempt,
@@ -3054,24 +3055,46 @@ def public_project_detail(assignment_id):
         if photo.stored_content
         or find_uploaded_file_path(photo.filename, ("prototype-photos",))
     ]
-    public_problem_statement_files = [
-        statement
-        for statement in assignment.problem_statement_files
-        if statement.storage_folder in {
-            "phase-problem-statements", "problem-statements"
-        }
-        and (
+    public_problem_statement_files = []
+    for statement in assignment.team.problem_statements:
+        if (
             statement.stored_content
-            or find_uploaded_file_path(
-                statement.filename,
-                (
-                    statement.storage_folder,
-                    "phase-problem-statements",
-                    "problem-statements",
+            or find_uploaded_file_path(statement.filename, ("problem-statements",))
+        ):
+            public_problem_statement_files.append({
+                "original_name": statement.original_name,
+                "url": url_for(
+                    "main.public_team_problem_statement",
+                    assignment_id=assignment.id,
+                    statement_id=statement.id,
+                    year_id=year.id,
+                    phase_id=phase.id,
                 ),
+            })
+    for statement in assignment.problem_statement_files:
+        if (
+            statement.storage_folder in {
+                "phase-problem-statements", "problem-statements"
+            }
+            and (
+                statement.stored_content
+                or find_uploaded_file_path(
+                    statement.filename,
+                    (
+                        statement.storage_folder,
+                        "phase-problem-statements",
+                        "problem-statements",
+                    ),
+                )
             )
-        )
-    ]
+        ):
+            public_problem_statement_files.append({
+                "original_name": statement.original_name,
+                "url": url_for(
+                    "main.public_phase_problem_statement",
+                    statement_id=statement.id,
+                ),
+            })
     return render_template(
         "public/project_detail.html",
         assignment=assignment,
@@ -4455,13 +4478,14 @@ def download_event_backup():
                     archive.write(file_path, archive_path)
                     included_uploads.append(archive_path)
 
-        for content, media, directory_name in (
+        for content, media, directory_name, content_id_attribute in (
             (
                 PhaseProjectPhotoContent.query.order_by(
                     PhaseProjectPhotoContent.photo_id
                 ).all(),
                 PhaseProjectPhoto,
                 "prototype-photos",
+                "photo_id",
             ),
             (
                 PhaseProblemStatementContent.query.order_by(
@@ -4469,11 +4493,17 @@ def download_event_backup():
                 ).all(),
                 PhaseProblemStatement,
                 "phase-problem-statements",
+                "statement_id",
+            ),
+            (
+                TeamProblemStatementContent.query.order_by(
+                    TeamProblemStatementContent.statement_id
+                ).all(),
+                TeamProblemStatement,
+                "problem-statements",
+                "statement_id",
             ),
         ):
-            content_id_attribute = (
-                "photo_id" if media is PhaseProjectPhoto else "statement_id"
-            )
             for stored_file in content:
                 record = db.session.get(
                     media, getattr(stored_file, content_id_attribute)
@@ -4885,9 +4915,14 @@ def delete_team(team_id):
         submission.filename
         for submission in TeamSubmission.query.filter_by(team_id=team.id).all()
     ]
+    team_problem_statements = TeamProblemStatement.query.filter_by(
+        team_id=team.id
+    ).all()
     problem_statement_filenames = [
-        statement.filename
-        for statement in TeamProblemStatement.query.filter_by(team_id=team.id).all()
+        statement.filename for statement in team_problem_statements
+    ]
+    problem_statement_ids = [
+        statement.id for statement in team_problem_statements
     ]
     phase_assignments = PhaseTeamAssignment.query.filter_by(team_id=team.id).all()
     phase_assignment_ids = [assignment.id for assignment in phase_assignments]
@@ -4942,6 +4977,10 @@ def delete_team(team_id):
     CoordinatorTeamAssignment.query.filter_by(team_id=team.id).delete()
     ProjectVideo.query.filter_by(team_id=team.id).delete()
     TeamSubmission.query.filter_by(team_id=team.id).delete()
+    if problem_statement_ids:
+        TeamProblemStatementContent.query.filter(
+            TeamProblemStatementContent.statement_id.in_(problem_statement_ids)
+        ).delete(synchronize_session=False)
     TeamProblemStatement.query.filter_by(team_id=team.id).delete()
     if phase_assignment_ids:
         PhaseUserAssignment.query.filter(
@@ -6080,6 +6119,12 @@ def upload_team_problem_statement(team_id):
                     )[:150]
                     statement.uploaded_by_role = current_user.role
                     statement.uploaded_at = datetime.utcnow()
+                    if statement.stored_content:
+                        statement.stored_content.data = contents
+                    else:
+                        statement.stored_content = TeamProblemStatementContent(
+                            data=contents
+                        )
                     action = "Replaced"
                 else:
                     statement = TeamProblemStatement(
@@ -6090,6 +6135,9 @@ def upload_team_problem_statement(team_id):
                             current_user.display_name or current_user.username
                         )[:150],
                         uploaded_by_role=current_user.role,
+                    )
+                    statement.stored_content = TeamProblemStatementContent(
+                        data=contents
                     )
                     db.session.add(statement)
                     action = "Uploaded"
@@ -6168,6 +6216,46 @@ def download_team_problem_statement(statement_id):
     team = db.get_or_404(Team, statement.team_id)
     if not can_view_team(current_user, team):
         abort(403)
+    if statement.stored_content:
+        return send_file(
+            io.BytesIO(statement.stored_content.data),
+            mimetype="application/pdf",
+            as_attachment=True,
+            download_name=secure_filename(statement.original_name)
+            or "problem-statement.pdf",
+        )
+    return send_uploaded_file(
+        statement.filename,
+        ("problem-statements",),
+        as_attachment=True,
+        download_name=secure_filename(statement.original_name)
+        or "problem-statement.pdf",
+        mimetype="application/pdf",
+    )
+
+
+@main.route(
+    "/projects/public/<int:assignment_id>/problem-statements/<int:statement_id>"
+)
+def public_team_problem_statement(assignment_id, statement_id):
+    assignment = db.get_or_404(PhaseTeamAssignment, assignment_id)
+    _, phase = selected_project_phase(
+        request.args.get("year_id", type=int),
+        request.args.get("phase_id", type=int),
+    )
+    if phase is None or assignment.phase_id != phase.id:
+        abort(404)
+    statement = db.get_or_404(TeamProblemStatement, statement_id)
+    if statement.team_id != assignment.team_id:
+        abort(404)
+    if statement.stored_content:
+        return send_file(
+            io.BytesIO(statement.stored_content.data),
+            mimetype="application/pdf",
+            as_attachment=True,
+            download_name=secure_filename(statement.original_name)
+            or "problem-statement.pdf",
+        )
     return send_uploaded_file(
         statement.filename,
         ("problem-statements",),

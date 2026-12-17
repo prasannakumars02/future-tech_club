@@ -2,7 +2,7 @@
   <div class="section-heading mt-0">
     <div>
       <h3>Team problem statements</h3>
-      <p>PDFs uploaded here are shared with this team and its assigned staff. Maximum size: {{ '%g'|format(config['PROJECT_SHARED_MEDIA_MAX_BYTES'] / 1048576) }} MB per PDF.</p>
+      <p>PDFs uploaded here are shared with this team and its assigned staff, and appear on the public project details page. Maximum size: {{ '%g'|format(config['PROJECT_SHARED_MEDIA_MAX_BYTES'] / 1048576) }} MB per PDF.</p>
       {% if can_replace_problem_statements %}
       <p class="small muted mb-0">Admins, assigned mentors, and coordinators can replace or delete PDFs. Team leaders can delete PDFs but cannot replace them.</p>
       {% elif current_user.role == 'team_leader' %}

@@ -557,6 +557,23 @@ class TeamProblemStatement(db.Model):
     )
 
 
+class TeamProblemStatementContent(db.Model):
+    statement_id = db.Column(
+        db.Integer,
+        db.ForeignKey("team_problem_statement.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    data = db.Column(db.LargeBinary, nullable=False)
+    statement = db.relationship(
+        "TeamProblemStatement",
+        backref=db.backref(
+            "stored_content",
+            uselist=False,
+            cascade="all, delete-orphan",
+        ),
+    )
+
+
 class Winner(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     team_id = db.Column(db.Integer, db.ForeignKey("team.id"), nullable=False)

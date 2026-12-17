@@ -16,7 +16,12 @@ import pymupdf
 import qrcode
 from PIL import Image
 
-from app import create_app, ensure_member_schema, seed_initial_data
+from app import (
+    create_app,
+    ensure_member_schema,
+    ensure_team_problem_statement_content,
+    seed_initial_data,
+)
 from app.extensions import db
 from app.onlyoffice import decode_onlyoffice_token, encode_onlyoffice_token
 from app.routes import certificate_verification_url, merged_certificate_docx
@@ -3534,6 +3539,120 @@ class CoreWorkflowTests(unittest.TestCase):
             response.data,
         )
 
+    def test_team_problem_statement_is_public_and_survives_upload_file_loss(self):
+        with self.app.app_context():
+            team = Team.query.filter_by(team_code="FT_01").one()
+            assignment = PhaseTeamAssignment.query.filter_by(
+                team_id=team.id
+            ).join(ProjectPhase).order_by(ProjectPhase.phase_number).first()
+            team_id = team.id
+            assignment_id = assignment.id
+            year_id = assignment.phase.academic_year_id
+            phase_id = assignment.phase_id
+
+        leader = self.app.test_client()
+        self.assertEqual(leader.post("/login", data={
+            "username": "FT_01",
+            "password": "ChangeMe123!",
+            "role": "team_leader",
+        }).status_code, 302)
+        pdf_data = b"%PDF-1.7\npublic team problem statement"
+        upload = leader.post(
+            f"/teams/{team_id}/problem-statements",
+            data={"file": (io.BytesIO(pdf_data), "public-problem-statement.pdf")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(upload.status_code, 302)
+
+        with self.app.app_context():
+            statement = TeamProblemStatement.query.filter_by(
+                team_id=team_id
+            ).one()
+            statement_id = statement.id
+            filename = statement.filename
+            self.assertEqual(statement.stored_content.data, pdf_data)
+            os.remove(os.path.join(
+                self.upload_dir.name, "problem-statements", filename
+            ))
+            other_assignment = PhaseTeamAssignment.query.filter(
+                PhaseTeamAssignment.team_id != team_id,
+                PhaseTeamAssignment.phase_id == phase_id,
+            ).first()
+            other_assignment_id = other_assignment.id
+
+        public_client = self.app.test_client()
+        detail = public_client.get(
+            f"/projects/public/{assignment_id}"
+            f"?year_id={year_id}&phase_id={phase_id}"
+        )
+        self.assertEqual(detail.status_code, 200)
+        self.assertIn(b"public-problem-statement.pdf", detail.data)
+        self.assertIn(
+            (
+                f"/projects/public/{assignment_id}/problem-statements/"
+                f"{statement_id}"
+            ).encode(),
+            detail.data,
+        )
+        self.assertNotIn(
+            b"uploaded problem statement PDF is unavailable", detail.data
+        )
+
+        public_pdf = public_client.get(
+            f"/projects/public/{assignment_id}/problem-statements/{statement_id}"
+            f"?year_id={year_id}&phase_id={phase_id}"
+        )
+        self.assertEqual(public_pdf.status_code, 200)
+        self.assertEqual(public_pdf.data, pdf_data)
+        self.assertTrue(public_pdf.headers["Content-Disposition"].startswith(
+            "attachment;"
+        ))
+        unrelated_assignment_pdf = public_client.get(
+            f"/projects/public/{other_assignment_id}/problem-statements/{statement_id}"
+            f"?year_id={year_id}&phase_id={phase_id}"
+        )
+        self.assertEqual(unrelated_assignment_pdf.status_code, 404)
+
+        admin = self.app.test_client()
+        self.assertEqual(admin.post("/login", data={
+            "username": "admin",
+            "password": "Admin@12345!",
+            "role": "admin",
+        }).status_code, 302)
+        backup_response = admin.get("/admin/data/backup")
+        self.assertEqual(backup_response.status_code, 200)
+        backup_path = (
+            f"uploads/problem-statements/{statement_id}-"
+            "public-problem-statement.pdf"
+        )
+        with zipfile.ZipFile(io.BytesIO(backup_response.data)) as backup:
+            self.assertEqual(backup.read(backup_path), pdf_data)
+
+    def test_existing_team_problem_statement_file_is_backfilled_to_database(self):
+        with self.app.app_context():
+            team = Team.query.filter_by(team_code="FT_01").one()
+            filename = "existing-team-problem-statement.pdf"
+            statement = TeamProblemStatement(
+                team_id=team.id,
+                filename=filename,
+                original_name=filename,
+                uploaded_by="Team Leader",
+                uploaded_by_role="team_leader",
+            )
+            db.session.add(statement)
+            db.session.commit()
+            path = os.path.join(
+                self.upload_dir.name, "problem-statements", filename
+            )
+            with open(path, "wb") as saved_pdf:
+                saved_pdf.write(b"%PDF-1.7\nlegacy uploaded file")
+
+            ensure_team_problem_statement_content()
+            self.assertEqual(
+                statement.stored_content.data,
+                b"%PDF-1.7\nlegacy uploaded file",
+            )
+
     def test_leader_prototype_photo_appears_in_public_and_assigned_dashboards(self):
         with self.app.app_context():
             team = Team.query.filter_by(team_code="FT_01").one()
@@ -4632,6 +4751,10 @@ class CoreWorkflowTests(unittest.TestCase):
             statement = db.session.get(TeamProblemStatement, statement_ids[0])
             self.assertEqual(statement.original_name, "coordinator-replacement.pdf")
             self.assertEqual(statement.uploaded_by_role, "coordinator")
+            self.assertEqual(
+                statement.stored_content.data,
+                b"%PDF-1.7\nreplacement contents",
+            )
             replacement_file = statement.filename
         statement_directory = os.path.join(
             self.upload_dir.name, "problem-statements"

@@ -36,8 +36,47 @@ def create_app(test_config=None):
         ensure_chat_schema()
         ensure_certificate_dispatch_schema()
         seed_initial_data()
+        ensure_team_problem_statement_content()
 
     return app
+
+
+def ensure_team_problem_statement_content():
+    from .models import TeamProblemStatement, TeamProblemStatementContent
+
+    max_bytes = current_app.config["PROJECT_SHARED_MEDIA_MAX_BYTES"]
+    upload_folder = os.path.abspath(current_app.config["UPLOAD_FOLDER"])
+    roots = (
+        upload_folder,
+        os.path.dirname(upload_folder),
+        os.path.abspath(os.path.join(current_app.root_path, os.pardir, "uploads")),
+    )
+    migrated = False
+    for statement in TeamProblemStatement.query.order_by(TeamProblemStatement.id):
+        if statement.stored_content:
+            continue
+        filename = os.path.basename(statement.filename.replace("\\", "/"))
+        if not filename:
+            continue
+        path = next(
+            (
+                os.path.join(root, "problem-statements", filename)
+                for root in roots
+                if os.path.isfile(
+                    os.path.join(root, "problem-statements", filename)
+                )
+            ),
+            None,
+        )
+        if path is None or os.path.getsize(path) > max_bytes:
+            continue
+        with open(path, "rb") as statement_file:
+            contents = statement_file.read(max_bytes + 1)
+        if contents:
+            statement.stored_content = TeamProblemStatementContent(data=contents)
+            migrated = True
+    if migrated:
+        db.session.commit()
 
 
 def ensure_chat_schema():
