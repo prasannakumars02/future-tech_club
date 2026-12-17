@@ -3682,6 +3682,8 @@ class CoreWorkflowTests(unittest.TestCase):
         admin_dashboard = admin_client.get("/admin")
         self.assertEqual(admin_dashboard.status_code, 200)
         self.assertIn(f"/project-photos/{photo_id}".encode(), admin_dashboard.data)
+        self.assertIn(b"Prototype photo for FT_01", admin_dashboard.data)
+        self.assertIn(b"<strong>FT_01</strong>", admin_dashboard.data)
 
         with self.app.app_context():
             assignment = db.session.get(PhaseTeamAssignment, assignment_id)
@@ -4448,8 +4450,8 @@ class CoreWorkflowTests(unittest.TestCase):
             page = viewer.get(dashboard)
             self.assertEqual(page.status_code, 200)
             self.assertIn(b"Team problem statements", page.data)
+            self.assertNotIn(b"Upload a problem statement PDF", page.data)
             if role == "team_leader":
-                self.assertNotIn(b"Upload a problem statement PDF", page.data)
                 self.assertIn(b"Delete PDF", page.data)
             elif role in {"mentor", "coordinator"}:
                 self.assertIn(b"Replace PDF", page.data)
@@ -7425,6 +7427,19 @@ class CoreWorkflowTests(unittest.TestCase):
         self.assertEqual(download_response.status_code, 200)
         self.assertTrue(download_response.get_data().startswith(b"%PDF-1.7"))
         download_response.close()
+        admin_client = self.app.test_client()
+        self.assertEqual(admin_client.post("/login", data={
+            "username": "admin",
+            "password": "Admin@12345!",
+            "role": "admin",
+        }).status_code, 302)
+        admin_phase_page = admin_client.get(
+            f"/projects?assignment_id={assignment_id}"
+        )
+        self.assertEqual(admin_phase_page.status_code, 200)
+        self.assertNotIn(b"Upload or replace PDF", admin_phase_page.data)
+        self.assertIn(b"Choose replacement PDF", admin_phase_page.data)
+        self.assertIn(b"Final prototype photos", admin_phase_page.data)
         with self.app.app_context():
             PhaseTeamAssignment.query.filter_by(id=assignment_id).one().phase.completed = True
             db.session.commit()

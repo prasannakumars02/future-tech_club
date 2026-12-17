@@ -12,7 +12,7 @@
       {% endif %}
     </div>
   </div>
-  {% if can_upload_problem_statements and (can_replace_problem_statements or not team.problem_statements) %}
+  {% if can_upload_problem_statements and not team.problem_statements %}
   <form method="post" enctype="multipart/form-data" action="{{ url_for('main.upload_team_problem_statement', team_id=team.id) }}" class="row align-items-end g-2 mb-3">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="col-md-8">

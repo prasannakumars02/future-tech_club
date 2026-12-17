@@ -117,10 +117,8 @@
     {% for team in all_teams %}
       {% for assignment in phase_assignments_by_team.get(team.id, []) %}
         {% for photo in assignment.prototype_photos %}
-          {% if photo_count.value < 12 %}
-          <div class="col-6 col-md-4 col-xl-2"><a href="{{ url_for('main.phase_projects', assignment_id=assignment.id) }}"><img class="img-fluid rounded border" src="{{ url_for('main.public_phase_project_photo', photo_id=photo.id) }}" alt="Prototype photo for {{ team.team_code }}"><span class="small d-block mt-1">{{ team.team_code }} · {{ assignment.phase.academic_year.year }} {{ assignment.phase.name }}</span></a></div>
+          <div class="col-6 col-md-4 col-xl-2"><a href="{{ url_for('main.phase_projects', assignment_id=assignment.id) }}"><img class="img-fluid rounded border" loading="lazy" src="{{ url_for('main.public_phase_project_photo', photo_id=photo.id) }}" alt="Prototype photo for {{ team.team_code }}"><span class="small d-block mt-1"><strong>{{ team.team_code }}</strong> · {{ assignment.phase.academic_year.year }} {{ assignment.phase.name }}</span></a></div>
           {% set photo_count.value = photo_count.value + 1 %}
-          {% endif %}
         {% endfor %}
       {% endfor %}
     {% endfor %}

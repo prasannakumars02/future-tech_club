@@ -63,7 +63,7 @@
   <div class="col-lg-6"><section class="surface-card h-100">
     <h3>Problem statement PDFs</h3>
     <p class="small muted">Maximum size: {{ '%g'|format(config['PROJECT_SHARED_MEDIA_MAX_BYTES'] / 1048576) }} MB per PDF.</p>
-    {% if not phase_read_only and current_user.role in ['admin','mentor','coordinator'] %}
+    {% if not phase_read_only and current_user.role in ['admin','mentor','coordinator'] and not assignment.problem_statement_files %}
     <form method="post" enctype="multipart/form-data" action="{{ url_for('main.upload_phase_problem_statement', assignment_id=assignment.id) }}" class="mb-3">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><label class="form-label" for="phase-ps-file">Upload or replace PDF (max {{ '%g'|format(config['PROJECT_SHARED_MEDIA_MAX_BYTES'] / 1048576) }} MB)</label><input class="form-control mb-2" id="phase-ps-file" type="file" name="file" accept=".pdf,application/pdf" required><button class="btn btn-sm btn-primary">Upload problem statement</button>
     </form>
