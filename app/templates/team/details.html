@@ -5,7 +5,7 @@
   <div>
     <div class="dashboard-kicker">TEAM DETAILS · {{ team.team_code }}</div>
     <h2>{{ team.project_title or team.name or team.team_code }}</h2>
-    <p>{{ team.domain.name if team.domain else 'Domain not assigned' }} · {{ team.registration_status }}</p>
+    <p>{{ team.domain.name if team.domain else 'Domain not assigned' }} · {{ 'Active' if team.registration_status == 'Approved' else team.registration_status }}</p>
   </div>
   {% if current_user.role == 'admin' %}
   <a class="btn btn-primary" href="{{ url_for('main.admin_evaluation', team_id=team.id) }}">Enter / review admin marks · 40</a>
@@ -17,6 +17,30 @@
   <a class="btn btn-outline-primary" href="{{ url_for('main.team_dashboard') if current_user.role == 'team_leader' else url_for('main.member_dashboard') }}">Back to dashboard</a>
   {% endif %}
 </div>
+
+{% if current_user.role == 'admin' %}
+<section class="surface-card mb-4">
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
+    <div>
+      <h3 class="mb-1">Team registration status</h3>
+      <p class="muted mb-0">Current status: {{ 'Active' if team.registration_status == 'Approved' else team.registration_status }}</p>
+    </div>
+    <form method="post" action="{{ url_for('main.approve_team', team_id=team.id) }}" class="d-flex flex-wrap align-items-end gap-2">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="return_to" value="team_details">
+      <div>
+        <label class="form-label mb-1" for="team-registration-status">Set status</label>
+        <select class="form-select" id="team-registration-status" name="status">
+          {% for value, label in [('Pending', 'Pending'), ('Approved', 'Active'), ('Rejected', 'Rejected'), ('Changes Required', 'Changes Required')] %}
+          <option value="{{ value }}" {% if team.registration_status == value %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <button class="btn btn-success">Update status</button>
+    </form>
+  </div>
+</section>
+{% endif %}
 
 {% if score_details.total is not none %}
 <section class="surface-card mb-4">

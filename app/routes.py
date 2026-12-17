@@ -5252,6 +5252,9 @@ def reset_user_password(user_id):
 def approve_team(team_id):
     if published_results():
         abort(409, description="Team registration status is frozen after nominations are published.")
+    return_to = request.form.get("return_to", "")
+    if return_to not in {"", "team_details"}:
+        abort(400, description="Invalid team status return destination.")
     team = db.get_or_404(Team, team_id)
     status = request.form.get("status", "Approved")
     if status not in REGISTRATION_STATUSES:
@@ -5259,6 +5262,13 @@ def approve_team(team_id):
     team.registration_status = status
     log("Changed registration status", f"{team.team_code}: {team.registration_status}")
     db.session.commit()
+    flash(
+        f"{team.team_code} status updated to "
+        f"{'Active' if status == 'Approved' else status}.",
+        "success",
+    )
+    if return_to == "team_details":
+        return redirect(url_for("main.team_details", team_id=team.id))
     return redirect(url_for("main.admin_teams"))
 
 @main.route("/team")

@@ -3192,6 +3192,28 @@ class CoreWorkflowTests(unittest.TestCase):
         self.assertIn(b"Team Presentation.pptx", response.data)
         self.assertIn(b"Watch presentation video", response.data)
         self.assertIn(b"Enter / review admin marks", response.data)
+        self.assertIn(b"Team registration status", response.data)
+        self.assertIn(b"Current status: Pending", response.data)
+        active_status_response = self.client.post(
+            f"/admin/approve/{team_id}",
+            data={"status": "Approved", "return_to": "team_details"},
+            follow_redirects=True,
+        )
+        self.assertEqual(active_status_response.status_code, 200)
+        self.assertIn(b"Current status: Active", active_status_response.data)
+        self.assertIn(b"status updated to Active", active_status_response.data)
+        with self.app.app_context():
+            self.assertEqual(
+                db.session.get(Team, team_id).registration_status,
+                "Approved",
+            )
+        pending_status_response = self.client.post(
+            f"/admin/approve/{team_id}",
+            data={"status": "Pending", "return_to": "team_details"},
+            follow_redirects=True,
+        )
+        self.assertEqual(pending_status_response.status_code, 200)
+        self.assertIn(b"Current status: Pending", pending_status_response.data)
         evaluation_response = self.client.get(
             f"/admin/admin-evaluation/{team_id}"
         )
