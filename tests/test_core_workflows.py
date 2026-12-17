@@ -3489,6 +3489,51 @@ class CoreWorkflowTests(unittest.TestCase):
             self.assertIn(label, response.data)
         self.assertEqual(response.data.count(b"Not provided yet."), 4)
 
+    def test_public_project_detail_explains_unavailable_media_without_broken_links(self):
+        with self.app.app_context():
+            assignment = PhaseTeamAssignment.query.join(ProjectPhase).order_by(
+                ProjectPhase.phase_number
+            ).first()
+            admin = User.query.filter_by(role="admin").first()
+            photo = PhaseProjectPhoto(
+                phase_team_assignment_id=assignment.id,
+                filename="missing-public-prototype.png",
+                original_name="prototype.png",
+                uploaded_by=admin.id,
+            )
+            statement = PhaseProblemStatement(
+                phase_team_assignment_id=assignment.id,
+                filename="missing-public-statement.pdf",
+                original_name="problem-statement.pdf",
+                uploaded_by=admin.id,
+            )
+            db.session.add_all([photo, statement])
+            db.session.commit()
+            assignment_id = assignment.id
+            photo_id = photo.id
+            statement_id = statement.id
+            year_id = assignment.phase.academic_year_id
+            phase_id = assignment.phase_id
+
+        response = self.app.test_client().get(
+            f"/projects/public/{assignment_id}"
+            f"?year_id={year_id}&phase_id={phase_id}"
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(
+            b"Previously uploaded prototype photos are unavailable",
+            response.data,
+        )
+        self.assertIn(
+            b"uploaded problem statement PDF is unavailable",
+            response.data,
+        )
+        self.assertNotIn(f"/project-photos/{photo_id}".encode(), response.data)
+        self.assertNotIn(
+            f"/project-problem-statements/{statement_id}".encode(),
+            response.data,
+        )
+
     def test_leader_prototype_photo_appears_in_public_and_assigned_dashboards(self):
         with self.app.app_context():
             team = Team.query.filter_by(team_code="FT_01").one()

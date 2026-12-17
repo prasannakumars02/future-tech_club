@@ -964,10 +964,10 @@ def validate_image_upload(file, max_bytes=5 * 1024 * 1024):
     )
 
 
-def send_uploaded_file(filename, subdirectories, **response_options):
+def find_uploaded_file_path(filename, subdirectories):
     safe_filename = os.path.basename(filename.replace("\\", "/"))
     if not safe_filename:
-        abort(404)
+        return None
 
     upload_root = os.path.abspath(current_app.config["UPLOAD_FOLDER"])
     roots = (
@@ -982,16 +982,24 @@ def send_uploaded_file(filename, subdirectories, **response_options):
             if directory in searched:
                 continue
             searched.add(directory)
-            if os.path.isfile(os.path.join(directory, safe_filename)):
-                return send_from_directory(
-                    directory,
-                    safe_filename,
-                    **response_options,
-                )
+            path = os.path.join(directory, safe_filename)
+            if os.path.isfile(path):
+                return path
 
+    return None
+
+
+def send_uploaded_file(filename, subdirectories, **response_options):
+    file_path = find_uploaded_file_path(filename, subdirectories)
+    if file_path:
+        return send_from_directory(
+            os.path.dirname(file_path),
+            os.path.basename(file_path),
+            **response_options,
+        )
     current_app.logger.warning(
         "Uploaded file %s was not found in configured or legacy upload folders.",
-        safe_filename,
+        os.path.basename(filename.replace("\\", "/")),
     )
     abort(404)
 
@@ -3040,6 +3048,30 @@ def public_project_detail(assignment_id):
     approved_total = approved_team_score_details(
         assignment.team, assignment.phase_id
     )["total"]
+    public_prototype_photos = [
+        photo
+        for photo in assignment.prototype_photos
+        if photo.stored_content
+        or find_uploaded_file_path(photo.filename, ("prototype-photos",))
+    ]
+    public_problem_statement_files = [
+        statement
+        for statement in assignment.problem_statement_files
+        if statement.storage_folder in {
+            "phase-problem-statements", "problem-statements"
+        }
+        and (
+            statement.stored_content
+            or find_uploaded_file_path(
+                statement.filename,
+                (
+                    statement.storage_folder,
+                    "phase-problem-statements",
+                    "problem-statements",
+                ),
+            )
+        )
+    ]
     return render_template(
         "public/project_detail.html",
         assignment=assignment,
@@ -3048,6 +3080,8 @@ def public_project_detail(assignment_id):
         approved_total=approved_total,
         selected_year=year,
         selected_phase=phase,
+        public_prototype_photos=public_prototype_photos,
+        public_problem_statement_files=public_problem_statement_files,
     )
 
 

@@ -29,17 +29,21 @@
       {% endfor %}
     </div>
   </section>
-  {% if assignment.problem_statement_files %}
+  {% if public_problem_statement_files %}
   <h4 class="mt-4">Problem statement PDFs</h4>
-  <ul>{% for document in assignment.problem_statement_files %}<li><a href="{{ url_for('main.public_phase_problem_statement', statement_id=document.id) }}">{{ document.original_name }}</a></li>{% endfor %}</ul>
+  <ul>{% for document in public_problem_statement_files %}<li><a href="{{ url_for('main.public_phase_problem_statement', statement_id=document.id) }}">{{ document.original_name }}</a></li>{% endfor %}</ul>
+  {% elif assignment.problem_statement_files %}
+  <p class="alert alert-warning mt-4" role="status">The uploaded problem statement PDF is unavailable. Please ask the team to upload it again.</p>
   {% endif %}
   <h4 class="mt-4">Final prototype photos</h4>
-  {% if assignment.prototype_photos %}
+  {% if public_prototype_photos %}
   <div class="row g-3">
-    {% for photo in assignment.prototype_photos %}
+    {% for photo in public_prototype_photos %}
     <div class="col-sm-6 col-lg-4"><a href="{{ url_for('main.public_phase_project_photo', photo_id=photo.id) }}"><img class="img-fluid rounded border" src="{{ url_for('main.public_phase_project_photo', photo_id=photo.id) }}" alt="Prototype photo for {{ assignment.team.team_code }}"></a></div>
     {% endfor %}
   </div>
+  {% elif assignment.prototype_photos %}
+  <p class="alert alert-warning" role="status">Previously uploaded prototype photos are unavailable. Please ask the team to upload them again.</p>
   {% else %}<p class="muted mb-0">No prototype photos have been uploaded for this phase yet.</p>{% endif %}
   <hr class="my-4">
   <section aria-labelledby="public-project-team-heading">
