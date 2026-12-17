@@ -3235,7 +3235,7 @@ class CoreWorkflowTests(unittest.TestCase):
                 overview_response.data,
             )
 
-    def test_domain_cards_show_public_rosters_and_reference_details(self):
+    def test_public_home_and_domain_show_project_details_only_after_clicking(self):
         with self.app.app_context():
             domain = Domain.query.order_by(Domain.id).first()
             team = Team.query.filter_by(team_code="FT_01").one()
@@ -3379,35 +3379,32 @@ class CoreWorkflowTests(unittest.TestCase):
 
         home_page = self.client.get("/")
         self.assertIn(f"/domains/{domain_id}".encode(), home_page.data)
+        self.assertIn(b"View all project details &amp; photos", home_page.data)
+        self.assertIn(b"Domain Details Project", home_page.data)
+        self.assertNotIn(b"Public project abstract", home_page.data)
+        self.assertNotIn(b"Public problem statement", home_page.data)
+
         public_page = self.client.get(f"/domains/{domain_id}")
         self.assertEqual(public_page.status_code, 200)
         self.assertIn(b"Domain Details Project", public_page.data)
-        self.assertIn(b"2 team member", public_page.data)
-        self.assertIn(b"Registered team members", public_page.data)
-        self.assertNotIn(b'<dt class="col-sm-4">Leader</dt>', public_page.data)
-        self.assertIn(b"Domain Member", public_page.data)
-        self.assertIn(b"Public project abstract", public_page.data)
-        self.assertIn(b"Public problem statement", public_page.data)
-        self.assertIn(b"Public project objectives", public_page.data)
-        self.assertIn(b"Python and Flask", public_page.data)
-        self.assertIn(b"Computer Science / Third Year", public_page.data)
-        self.assertIn(b"Assigned Domain Mentor", public_page.data)
-        self.assertIn(b"Assigned Domain Coordinator", public_page.data)
-        self.assertIn(b"Leader contact", public_page.data)
-        self.assertIn(b"leader-private@example.test", public_page.data)
-        self.assertIn(b"leader-private-phone", public_page.data)
-        self.assertIn(b"Assigned Domain Judge", public_page.data)
-        self.assertEqual(
-            public_page.data.count(b"Leader:</strong> Domain Leader"),
-            1,
+        self.assertIn(b"View all project details &amp; photos", public_page.data)
+        self.assertIn(
+            f"/projects/public/{public_assignment_id}?year_id={public_year_id}&amp;phase_id={public_phase_id}".encode(),
+            public_page.data,
         )
-        self.assertNotIn(b"Leader account:", public_page.data)
-        self.assertIn(b"Scores", public_page.data)
-        self.assertIn(b"36.0 / 40", public_page.data)
-        self.assertIn(b"33.0 / 60", public_page.data)
-        self.assertIn(b"69.0 / 100", public_page.data)
-        self.assertNotIn(b"55.0 / 60", public_page.data)
-        self.assertIn(b"Mentor:</strong> Waiting", public_page.data)
+        self.assertNotIn(b"Registered team members", public_page.data)
+        self.assertNotIn(b"Domain Member", public_page.data)
+        self.assertNotIn(b"Public project abstract", public_page.data)
+        self.assertNotIn(b"Public problem statement", public_page.data)
+        self.assertNotIn(b"Public project objectives", public_page.data)
+        self.assertNotIn(b"Python and Flask", public_page.data)
+        self.assertNotIn(b"leader-private@example.test", public_page.data)
+        self.assertNotIn(b"Assigned Domain Mentor", public_page.data)
+        self.assertNotIn(b"Assigned Domain Coordinator", public_page.data)
+        self.assertNotIn(b"Assigned Domain Judge", public_page.data)
+        self.assertNotIn(b"36.0 / 40", public_page.data)
+        self.assertNotIn(b"33.0 / 60", public_page.data)
+        self.assertNotIn(b"69.0 / 100", public_page.data)
         self.assertNotIn(b"PRIVATEPRN01", public_page.data)
         self.assertNotIn(b"domain_member", public_page.data)
         self.assertNotIn(b"member-private@example.test", public_page.data)
@@ -3417,22 +3414,12 @@ class CoreWorkflowTests(unittest.TestCase):
 
         self.assertEqual(self.login("admin", "Admin@12345!").status_code, 302)
         admin_page = self.client.get(f"/domains/{domain_id}")
-        self.assertIn(b"Domain Member", admin_page.data)
+        self.assertIn(b"View all project details &amp; photos", admin_page.data)
         self.assertNotIn(b"PRIVATEPRN01", admin_page.data)
+        self.assertNotIn(b"Domain Member", admin_page.data)
         self.assertNotIn(b"member-private@example.test", admin_page.data)
         self.assertNotIn(b"member-private-phone", admin_page.data)
         self.assertNotIn(b"Login: domain_member", admin_page.data)
-        self.assertEqual(
-            admin_page.data.count(b"Leader:</strong> Domain Leader"),
-            1,
-        )
-        self.assertIn(b"leader-private@example.test", admin_page.data)
-        self.assertIn(b"Assigned Domain Mentor", admin_page.data)
-        self.assertIn(b"Assigned Domain Coordinator", admin_page.data)
-        self.assertIn(b"Assigned Domain Judge", admin_page.data)
-        self.assertIn(b"36.0 / 40", admin_page.data)
-        self.assertIn(b"33.0 / 60", admin_page.data)
-        self.assertIn(b"69.0 / 100", admin_page.data)
 
         detail_page = self.app.test_client().get(
             f"/projects/public/{public_assignment_id}"
@@ -3620,6 +3607,15 @@ class CoreWorkflowTests(unittest.TestCase):
             photo_id = photos[0].id
 
         public_client = self.app.test_client()
+        public_home = public_client.get(
+            f"/?year_id={year_id}&phase_id={phase_id}"
+        )
+        self.assertEqual(public_home.status_code, 200)
+        self.assertIn(b"View all project details &amp; photos", public_home.data)
+        self.assertIn(b"Public photo project", public_home.data)
+        self.assertNotIn(b"Leader&#39;s public project update", public_home.data)
+        self.assertNotIn(b"Public problem statement", public_home.data)
+        self.assertNotIn(f"/project-photos/{photo_id}".encode(), public_home.data)
         public_gallery = public_client.get(
             f"/projects/public?year_id={year_id}&phase_id={phase_id}"
         )
@@ -3641,6 +3637,11 @@ class CoreWorkflowTests(unittest.TestCase):
         self.assertIn(b"Leader's public project update", public_detail.data)
         self.assertIn(f"/project-photos/{photo_id}".encode(), public_detail.data)
         self.assertIn(b"Private Photo Member", public_detail.data)
+        public_photo = public_client.get(f"/project-photos/{photo_id}")
+        photo_bytes = public_photo.get_data()
+        public_photo.close()
+        self.assertEqual(public_photo.status_code, 200)
+        self.assertTrue(photo_bytes.startswith(b"\x89PNG\r\n\x1a\n"))
 
         member_client = self.app.test_client()
         dashboard_cases = [
@@ -7422,6 +7423,7 @@ class CoreWorkflowTests(unittest.TestCase):
             f"/project-problem-statements/{statement_id}"
         )
         self.assertEqual(download_response.status_code, 200)
+        self.assertTrue(download_response.get_data().startswith(b"%PDF-1.7"))
         download_response.close()
         with self.app.app_context():
             PhaseTeamAssignment.query.filter_by(id=assignment_id).one().phase.completed = True
@@ -7524,8 +7526,10 @@ class CoreWorkflowTests(unittest.TestCase):
             f"/?year_id={year_id}&phase_id={phase_id}"
         )
         self.assertEqual(public_page.status_code, 200)
-        self.assertIn(b"Historic FT01 project update", public_page.data)
+        self.assertIn(b"Historic FT01 project", public_page.data)
         self.assertIn(b"Unassigned FT04 project", public_page.data)
+        self.assertIn(b"View all project details &amp; photos", public_page.data)
+        self.assertNotIn(b"Historic FT01 project update", public_page.data)
         self.assertNotIn(b"Private Member Name", public_page.data)
         self.assertNotIn(b"Marks", public_page.data)
 
