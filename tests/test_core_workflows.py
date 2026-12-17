@@ -3624,6 +3624,11 @@ class CoreWorkflowTests(unittest.TestCase):
             f"/projects/public?year_id={year_id}&phase_id={phase_id}"
         )
         self.assertEqual(public_gallery.status_code, 200)
+        self.assertIn(b"View all project details &amp; photos", public_gallery.data)
+        self.assertIn(b"Public photo project", public_gallery.data)
+        self.assertNotIn(b"Leader&#39;s public project update", public_gallery.data)
+        self.assertNotIn(b"Public problem statement", public_gallery.data)
+        self.assertNotIn(f"/project-photos/{photo_id}".encode(), public_gallery.data)
         self.assertIn(
             f"/projects/public/{assignment_id}?year_id={year_id}&amp;phase_id={phase_id}".encode(),
             public_gallery.data,
