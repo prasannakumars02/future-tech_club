@@ -1340,6 +1340,11 @@ class CoreWorkflowTests(unittest.TestCase):
                 "/account/profile",
                 data={
                     "display_name": "Updated after switching access",
+                    "prn": "IMPERSONATION001",
+                    "roll_number": "12",
+                    "department": "Computer Science and Engineering",
+                    "year": "FY",
+                    "division": "A",
                     "email": "switched@example.edu",
                     "phone": "",
                 },
@@ -1374,6 +1379,11 @@ class CoreWorkflowTests(unittest.TestCase):
                 "/account/profile",
                 data={
                     "display_name": "Updated by administrator",
+                    "prn": "IMPERSONATION001",
+                    "roll_number": "12",
+                    "department": "Computer Science and Engineering",
+                    "year": "FY",
+                    "division": "A",
                     "email": "updated@example.edu",
                     "phone": "+919876543210",
                 },
@@ -1393,6 +1403,31 @@ class CoreWorkflowTests(unittest.TestCase):
             302,
         )
         self.assertEqual(self.client.get("/admin").status_code, 200)
+
+    def test_admin_cannot_impersonate_unassigned_student_account(self):
+        with self.app.app_context():
+            target = User(
+                username="unassigned_student",
+                role="team_member",
+                display_name="Unassigned Student",
+            )
+            target.set_password("MemberPassword123!")
+            db.session.add(target)
+            db.session.commit()
+            target_id = target.id
+
+        self.assertEqual(self.login("admin", "Admin@12345!").status_code, 302)
+        response = self.client.post(
+            f"/admin/users/{target_id}/impersonate",
+            data={"mode": "full_access"},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(response.location.endswith("/admin/users#user-access"))
+        with self.client.session_transaction() as browser_session:
+            self.assertNotIn("admin_impersonation_admin_id", browser_session)
+        admin_page = self.client.get(response.location)
+        self.assertEqual(admin_page.status_code, 200)
+        self.assertIn(b"Assign it to a team before opening its dashboard", admin_page.data)
 
     def test_team_project_details_keep_rich_text_and_remove_unsafe_html(self):
         project_details = (

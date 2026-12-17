@@ -3257,6 +3257,14 @@ def start_admin_impersonation(user_id):
     mode = request.form.get("mode", "")
     if mode not in {"view_only", "full_access"}:
         abort(400, description="Choose view-only or full audited access.")
+    if target.role in {"team_leader", "team_member"} and (
+        not target.team_id or not db.session.get(Team, target.team_id)
+    ):
+        flash(
+            "This account has no assigned team. Assign it to a team before opening its dashboard.",
+            "danger",
+        )
+        return redirect(url_for("main.admin_users", _anchor="user-access"))
 
     administrator = current_user._get_current_object()
     db.session.add(AuditLog(
