@@ -1292,9 +1292,15 @@ class CoreWorkflowTests(unittest.TestCase):
         self.assertIn(b"User Access", dashboard_page.data)
         self.assertIn(b'href="/admin/users#user-access"', dashboard_page.data)
         self.assertIn(b"/admin/users#user-access", dashboard_page.data)
+        self.assertIn(b'href="/dashboard"', dashboard_page.data)
+        self.assertIn(b'aria-label="Back to dashboard"', dashboard_page.data)
         self.assertIn(b'class="collapse navbar-collapse" id="siteNavigation"', dashboard_page.data)
         self.assertIn(b'data-bs-target="#siteNavigation"', dashboard_page.data)
         self.assertNotIn(b"navbar-expand-lg", dashboard_page.data)
+        self.assertLess(
+            dashboard_page.data.index(b'aria-label="Back to dashboard"'),
+            dashboard_page.data.index(b'class="navbar-toggler"'),
+        )
         self.assertGreater(
             dashboard_page.data.index(b"User Access"),
             dashboard_page.data.index(b'id="siteNavigation"'),
