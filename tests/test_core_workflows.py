@@ -3697,6 +3697,65 @@ class CoreWorkflowTests(unittest.TestCase):
             self.assertEqual(dashboard.status_code, 200)
             self.assertNotIn(b"Upload 1", dashboard.data)
 
+    def test_public_media_routes_find_files_on_render_disk_parent_root(self):
+        legacy_media_root = os.path.join(self.upload_dir.name, "legacy-layout")
+        configured_upload_folder = os.path.join(
+            legacy_media_root,
+            "uploads",
+        )
+        photo_directory = os.path.join(legacy_media_root, "prototype-photos")
+        pdf_directory = os.path.join(
+            legacy_media_root,
+            "phase-problem-statements",
+        )
+        os.makedirs(photo_directory, exist_ok=True)
+        os.makedirs(pdf_directory, exist_ok=True)
+        photo_filename = f"legacy-photo-{os.urandom(8).hex()}.png"
+        pdf_filename = f"legacy-statement-{os.urandom(8).hex()}.pdf"
+        photo_bytes = b"\x89PNG\r\n\x1a\nlegacy photo bytes"
+        pdf_bytes = b"%PDF-1.7\nlegacy PDF bytes"
+        with open(os.path.join(photo_directory, photo_filename), "wb") as file:
+            file.write(photo_bytes)
+        with open(os.path.join(pdf_directory, pdf_filename), "wb") as file:
+            file.write(pdf_bytes)
+
+        with self.app.app_context():
+            assignment = PhaseTeamAssignment.query.join(Team).filter(
+                Team.team_code == "FT_01"
+            ).first()
+            admin = User.query.filter_by(role="admin").one()
+            photo = PhaseProjectPhoto(
+                phase_team_assignment_id=assignment.id,
+                filename=photo_filename,
+                original_name="legacy prototype.png",
+                uploaded_by=admin.id,
+            )
+            statement = PhaseProblemStatement(
+                phase_team_assignment_id=assignment.id,
+                filename=pdf_filename,
+                original_name="legacy problem statement.pdf",
+                uploaded_by=admin.id,
+            )
+            db.session.add_all([photo, statement])
+            db.session.commit()
+            photo_id = photo.id
+            statement_id = statement.id
+
+        with patch.dict(
+            self.app.config,
+            {"UPLOAD_FOLDER": configured_upload_folder},
+        ):
+            photo_response = self.client.get(f"/project-photos/{photo_id}")
+            self.assertEqual(photo_response.status_code, 200)
+            self.assertEqual(photo_response.get_data(), photo_bytes)
+            photo_response.close()
+            pdf_response = self.client.get(
+                f"/project-problem-statements/{statement_id}"
+            )
+            self.assertEqual(pdf_response.status_code, 200)
+            self.assertEqual(pdf_response.get_data(), pdf_bytes)
+            pdf_response.close()
+
     def test_phase_roster_checkbox_form_saves_four_members_and_staff_selections(self):
         self.assertEqual(self.login("admin", "Admin@12345!").status_code, 302)
         roster_page = self.client.get("/admin/project-cycles")

@@ -950,6 +950,38 @@ def validate_image_upload(file, max_bytes=5 * 1024 * 1024):
     )
 
 
+def send_uploaded_file(filename, subdirectories, **response_options):
+    safe_filename = os.path.basename(filename.replace("\\", "/"))
+    if not safe_filename:
+        abort(404)
+
+    upload_root = os.path.abspath(current_app.config["UPLOAD_FOLDER"])
+    roots = (
+        upload_root,
+        os.path.dirname(upload_root),
+        os.path.abspath(os.path.join(current_app.root_path, os.pardir, "uploads")),
+    )
+    searched = set()
+    for root in roots:
+        for subdirectory in subdirectories:
+            directory = os.path.abspath(os.path.join(root, subdirectory))
+            if directory in searched:
+                continue
+            searched.add(directory)
+            if os.path.isfile(os.path.join(directory, safe_filename)):
+                return send_from_directory(
+                    directory,
+                    safe_filename,
+                    **response_options,
+                )
+
+    current_app.logger.warning(
+        "Uploaded file %s was not found in configured or legacy upload folders.",
+        safe_filename,
+    )
+    abort(404)
+
+
 def save_team_video(team, file):
     if not file or not file.filename:
         flash("Choose an MP4 video to upload.", "danger")
@@ -6029,9 +6061,9 @@ def download_team_problem_statement(statement_id):
     team = db.get_or_404(Team, statement.team_id)
     if not can_view_team(current_user, team):
         abort(403)
-    return send_from_directory(
-        os.path.join(current_app.config["UPLOAD_FOLDER"], "problem-statements"),
+    return send_uploaded_file(
         statement.filename,
+        ("problem-statements",),
         as_attachment=True,
         download_name=secure_filename(statement.original_name)
         or "problem-statement.pdf",
@@ -6574,9 +6606,9 @@ def delete_phase_problem_statement(assignment_id, statement_id):
 @main.route("/project-photos/<int:photo_id>")
 def public_phase_project_photo(photo_id):
     photo = db.get_or_404(PhaseProjectPhoto, photo_id)
-    return send_from_directory(
-        os.path.join(current_app.config["UPLOAD_FOLDER"], "prototype-photos"),
+    return send_uploaded_file(
         photo.filename,
+        ("prototype-photos",),
     )
 
 
@@ -6587,9 +6619,9 @@ def public_phase_problem_statement(statement_id):
         "phase-problem-statements", "problem-statements"
     }:
         abort(404)
-    return send_from_directory(
-        os.path.join(current_app.config["UPLOAD_FOLDER"], statement.storage_folder),
+    return send_uploaded_file(
         statement.filename,
+        (statement.storage_folder, "phase-problem-statements", "problem-statements"),
         as_attachment=True,
         download_name=secure_filename(statement.original_name) or "problem-statement.pdf",
     )
