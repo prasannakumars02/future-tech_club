@@ -7719,11 +7719,14 @@ def simple_dashboard(role):
     allowed = {"Mentor":"mentor", "Coordinator":"coordinator"}
     if allowed.get(role) != current_user.role: abort(403)
     phase_assignments_by_team = visible_phase_assignments_by_team(current_user)
-    teams = [
-        db.session.get(Team, team_id)
-        for team_id in phase_assignments_by_team
-        if db.session.get(Team, team_id) is not None
-    ]
+    teams_by_id = {
+        team.id: team for team in assigned_teams_for_user(current_user)
+    }
+    for team_id in phase_assignments_by_team:
+        team = db.session.get(Team, team_id)
+        if team:
+            teams_by_id[team.id] = team
+    teams = sorted(teams_by_id.values(), key=lambda team: team.team_code)
     domains = sorted(
         {team.domain for team in teams if team.domain},
         key=lambda domain: domain.id,

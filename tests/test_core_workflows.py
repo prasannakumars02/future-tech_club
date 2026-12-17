@@ -2415,6 +2415,104 @@ class CoreWorkflowTests(unittest.TestCase):
             self.assertFalse(db.session.get(User, member_user_id).active)
             self.assertEqual(len(member.team.members), 0)
 
+    def test_mentor_and_coordinator_additions_need_admin_credentials_and_approval(self):
+        with self.app.app_context():
+            teams = [
+                Team(team_code="FT_98", name="Mentor-only group"),
+                Team(team_code="FT_99", name="Coordinator-only group"),
+            ]
+            mentor = User(
+                username="requesting_mentor",
+                role="mentor",
+                display_name="Requesting Mentor",
+            )
+            mentor.set_password("MentorPassword123!")
+            coordinator = User(
+                username="requesting_coordinator",
+                role="coordinator",
+                display_name="Requesting Coordinator",
+            )
+            coordinator.set_password("CoordinatorPassword123!")
+            db.session.add_all([*teams, mentor, coordinator])
+            db.session.flush()
+            db.session.add_all([
+                MentorTeamAssignment(mentor_id=mentor.id, team_id=teams[0].id),
+                CoordinatorTeamAssignment(
+                    coordinator_id=coordinator.id,
+                    team_id=teams[1].id,
+                ),
+            ])
+            team_ids = [team.id for team in teams]
+            db.session.commit()
+
+        requests = []
+        for role, username, password, team_id, prn in (
+            ("Mentor", "requesting_mentor", "MentorPassword123!", team_ids[0], "MENTORREQ001"),
+            ("Coordinator", "requesting_coordinator", "CoordinatorPassword123!", team_ids[1], "COORDREQ001"),
+        ):
+            client = self.app.test_client()
+            self.assertEqual(client.post("/login", data={
+                "username": username,
+                "password": password,
+                "role": role.lower(),
+            }).status_code, 302)
+            dashboard = client.get(f"/role/{role}")
+            self.assertIn(f"FT_{98 if role == 'Mentor' else 99}".encode(), dashboard.data)
+            self.assertIn(b"Request a member addition", dashboard.data)
+            self.assertNotIn(b'name="username"', dashboard.data)
+            self.assertEqual(client.post("/team/members", data={
+                "team_id": team_id,
+                "full_name": f"{role} Requested Student",
+                "prn": prn,
+                "department": "Computer Science and Engineering",
+                "year": "FY",
+                "division": "A",
+            }).status_code, 302)
+            with self.app.app_context():
+                change_request = TeamMemberChangeRequest.query.filter_by(
+                    action="add",
+                    prn=prn,
+                ).one()
+                self.assertEqual(change_request.status, "Pending")
+                self.assertIsNone(User.query.filter_by(
+                    username=f"{role.lower()}_assigned_student"
+                ).first())
+                self.assertIsNone(TeamMember.query.filter_by(prn=prn).first())
+                requests.append(change_request.id)
+
+        admin_client = self.app.test_client()
+        self.assertEqual(admin_client.post("/login", data={
+            "username": "admin",
+            "password": "Admin@12345!",
+            "role": "admin",
+        }).status_code, 302)
+        admin_dashboard = admin_client.get("/admin")
+        self.assertIn(b"Admin-assigned username", admin_dashboard.data)
+        self.assertIn(b"Temporary password", admin_dashboard.data)
+        for index, request_id in enumerate(requests):
+            username = (
+                "mentor_assigned_student"
+                if index == 0
+                else "coordinator_assigned_student"
+            )
+            password = "AdminTemporary123!"
+            self.assertEqual(admin_client.post(
+                f"/admin/team-member-requests/{request_id}",
+                data={
+                    "decision": "approve",
+                    "username": username,
+                    "password": password,
+                },
+            ).status_code, 302)
+            with self.app.app_context():
+                account = User.query.filter_by(username=username).one()
+                self.assertEqual(account.role, "team_member")
+                self.assertTrue(account.check_password(password))
+                self.assertEqual(
+                    account.member_record.prn,
+                    "MENTORREQ001" if index == 0 else "COORDREQ001",
+                )
+
     def test_member_can_update_prn_without_changing_admin_assigned_username(self):
         with self.app.app_context():
             team = Team.query.filter_by(team_code="FT_01").one()
