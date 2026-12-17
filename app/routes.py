@@ -1,9 +1,11 @@
+import base64
 import csv
 import copy
 import hashlib
 import io
 import json
 import math
+import mimetypes
 import os
 import re
 import secrets
@@ -46,7 +48,19 @@ from werkzeug.utils import secure_filename
 from werkzeug.exceptions import HTTPException
 from .extensions import csrf, db
 from .onlyoffice import InvalidOnlyOfficeToken, decode_onlyoffice_token, encode_onlyoffice_token
-from .models import AcademicYear, PhaseAdminEvaluation, PhaseJudgeEvaluation, PhaseMentorEvaluation, PhaseProblemStatement, PhaseProjectPhoto, PhaseTeamAssignment, PhaseUserAssignment, ProjectPhase, User, Team, TeamMember, TeamMemberChangeRequest, Domain, Evaluation, AdminEvaluation, MentorEvaluation, TeamTask, WorkTask, WorkTaskAssignment, TaskDeadlineReminder, TeamChatMessage, AdminChatMessage, Nomination, ProjectVideo, TeamSubmission, TeamProblemStatement, Winner, DomainResultPublication, UserNotification, CertificateType, CertificateTemplate, Certificate, Announcement, AuditLog, JudgeAssignment, MentorTeamAssignment, CoordinatorDomainAssignment, CoordinatorTeamAssignment, LoginAttempt, SiteSetting, Attendance
+from .models import (
+    AcademicYear, PhaseAdminEvaluation, PhaseJudgeEvaluation, PhaseMentorEvaluation,
+    PhaseProblemStatement, PhaseProblemStatementContent, PhaseProjectPhoto,
+    PhaseProjectPhotoContent, PhaseTeamAssignment, PhaseUserAssignment, ProjectPhase,
+    User, Team, TeamMember, TeamMemberChangeRequest, Domain, Evaluation,
+    AdminEvaluation, MentorEvaluation, TeamTask, WorkTask, WorkTaskAssignment,
+    TaskDeadlineReminder, TeamChatMessage, AdminChatMessage, Nomination, ProjectVideo,
+    TeamSubmission, TeamProblemStatement, Winner, DomainResultPublication,
+    UserNotification, CertificateType, CertificateTemplate, Certificate,
+    Announcement, AuditLog, JudgeAssignment, MentorTeamAssignment,
+    CoordinatorDomainAssignment, CoordinatorTeamAssignment, LoginAttempt,
+    SiteSetting, Attendance,
+)
 from .rich_text import sanitize_rich_text
 
 main = Blueprint("main", __name__)
@@ -4035,6 +4049,15 @@ def download_event_backup():
         )
         archive.writestr("database/schema.sql", schema_sql)
 
+        def export_cell(table_name, column_name, value):
+            if table_name == "user" and column_name == "password_hash":
+                return ""
+            if value is None:
+                return ""
+            if isinstance(value, (bytes, bytearray, memoryview)):
+                return base64.b64encode(bytes(value)).decode("ascii")
+            return str(value)
+
         with db.engine.connect() as connection:
             for table in db.metadata.sorted_tables:
                 csv_path = f"data/{table.name}.csv"
@@ -4050,13 +4073,10 @@ def download_event_backup():
                     ).execute(table.select())
                     for row in result:
                         writer.writerow([
-                            ""
-                            if table.name == "user"
-                            and column_name == "password_hash"
-                            else (
-                                ""
-                                if row._mapping[column_name] is None
-                                else str(row._mapping[column_name])
+                            export_cell(
+                                table.name,
+                                column_name,
+                                row._mapping[column_name],
                             )
                             for column_name in column_names
                         ])
@@ -4400,6 +4420,39 @@ def download_event_backup():
                     )
                     archive.write(file_path, archive_path)
                     included_uploads.append(archive_path)
+
+        for content, media, directory_name in (
+            (
+                PhaseProjectPhotoContent.query.order_by(
+                    PhaseProjectPhotoContent.photo_id
+                ).all(),
+                PhaseProjectPhoto,
+                "prototype-photos",
+            ),
+            (
+                PhaseProblemStatementContent.query.order_by(
+                    PhaseProblemStatementContent.statement_id
+                ).all(),
+                PhaseProblemStatement,
+                "phase-problem-statements",
+            ),
+        ):
+            content_id_attribute = (
+                "photo_id" if media is PhaseProjectPhoto else "statement_id"
+            )
+            for stored_file in content:
+                record = db.session.get(
+                    media, getattr(stored_file, content_id_attribute)
+                )
+                if record is None:
+                    continue
+                safe_name = secure_filename(record.original_name) or "upload"
+                archive_path = (
+                    f"uploads/{directory_name}/"
+                    f"{getattr(stored_file, content_id_attribute)}-{safe_name}"
+                )
+                archive.writestr(archive_path, stored_file.data)
+                included_uploads.append(archive_path)
 
         archive.writestr(
             "manifest.json",
@@ -4810,8 +4863,20 @@ def delete_team(team_id):
             PhaseProjectPhoto.phase_team_assignment_id.in_(phase_assignment_ids)
         ).all()
     ] if phase_assignment_ids else []
+    phase_photo_ids = [
+        photo.id
+        for photo in PhaseProjectPhoto.query.filter(
+            PhaseProjectPhoto.phase_team_assignment_id.in_(phase_assignment_ids)
+        ).all()
+    ] if phase_assignment_ids else []
     phase_statement_filenames = [
         statement.filename
+        for statement in PhaseProblemStatement.query.filter(
+            PhaseProblemStatement.phase_team_assignment_id.in_(phase_assignment_ids)
+        ).all()
+    ] if phase_assignment_ids else []
+    phase_statement_ids = [
+        statement.id
         for statement in PhaseProblemStatement.query.filter(
             PhaseProblemStatement.phase_team_assignment_id.in_(phase_assignment_ids)
         ).all()
@@ -4848,6 +4913,14 @@ def delete_team(team_id):
         PhaseUserAssignment.query.filter(
             PhaseUserAssignment.phase_team_assignment_id.in_(phase_assignment_ids)
         ).delete(synchronize_session=False)
+        if phase_photo_ids:
+            PhaseProjectPhotoContent.query.filter(
+                PhaseProjectPhotoContent.photo_id.in_(phase_photo_ids)
+            ).delete(synchronize_session=False)
+        if phase_statement_ids:
+            PhaseProblemStatementContent.query.filter(
+                PhaseProblemStatementContent.statement_id.in_(phase_statement_ids)
+            ).delete(synchronize_session=False)
         PhaseProjectPhoto.query.filter(
             PhaseProjectPhoto.phase_team_assignment_id.in_(phase_assignment_ids)
         ).delete(synchronize_session=False)
@@ -6464,15 +6537,18 @@ def upload_phase_project_photo(assignment_id):
     for photo in photos:
         extension = os.path.splitext(secure_filename(photo.filename))[1].lower()
         filename = f"{uuid.uuid4().hex}{extension}"
-        photo.save(os.path.join(directory, filename))
-        db.session.add(
-            PhaseProjectPhoto(
-                phase_team_assignment_id=assignment.id,
-                filename=filename,
-                original_name=os.path.basename(photo.filename.replace("\\", "/"))[:255],
-                uploaded_by=current_user.id,
-            )
+        photo.stream.seek(0)
+        photo_data = photo.read()
+        with open(os.path.join(directory, filename), "wb") as saved_photo:
+            saved_photo.write(photo_data)
+        photo_record = PhaseProjectPhoto(
+            phase_team_assignment_id=assignment.id,
+            filename=filename,
+            original_name=os.path.basename(photo.filename.replace("\\", "/"))[:255],
+            uploaded_by=current_user.id,
         )
+        photo_record.stored_content = PhaseProjectPhotoContent(data=photo_data)
+        db.session.add(photo_record)
     log(
         "Uploaded phase prototype photo",
         f"{assignment.team.team_code} · {assignment.phase.name}",
@@ -6526,12 +6602,14 @@ def upload_phase_problem_statement(assignment_id):
     if not upload.stream.read(8).startswith(b"%PDF-"):
         abort(400, description="The uploaded file is not a valid PDF.")
     upload.stream.seek(0)
+    upload_data = upload.read()
     filename = f"{uuid.uuid4().hex}.pdf"
     directory = os.path.join(
         current_app.config["UPLOAD_FOLDER"], "phase-problem-statements"
     )
     os.makedirs(directory, exist_ok=True)
-    upload.save(os.path.join(directory, filename))
+    with open(os.path.join(directory, filename), "wb") as saved_pdf:
+        saved_pdf.write(upload_data)
     previous_filename = None
     if statement:
         previous_filename = statement.filename
@@ -6539,13 +6617,19 @@ def upload_phase_problem_statement(assignment_id):
         statement.original_name = original_name[:255]
         statement.uploaded_by = current_user.id
         statement.storage_folder = "phase-problem-statements"
+        if statement.stored_content:
+            statement.stored_content.data = upload_data
+        else:
+            statement.stored_content = PhaseProblemStatementContent(data=upload_data)
     else:
-        db.session.add(PhaseProblemStatement(
+        statement = PhaseProblemStatement(
             phase_team_assignment_id=assignment.id,
             filename=filename,
             original_name=original_name[:255],
             uploaded_by=current_user.id,
-        ))
+        )
+        statement.stored_content = PhaseProblemStatementContent(data=upload_data)
+        db.session.add(statement)
     log(
         "Replaced phase problem statement" if statement else "Uploaded phase problem statement",
         f"{assignment.team.team_code} · {assignment.phase.name}",
@@ -6606,6 +6690,14 @@ def delete_phase_problem_statement(assignment_id, statement_id):
 @main.route("/project-photos/<int:photo_id>")
 def public_phase_project_photo(photo_id):
     photo = db.get_or_404(PhaseProjectPhoto, photo_id)
+    if photo.stored_content:
+        return send_file(
+            io.BytesIO(photo.stored_content.data),
+            mimetype=(
+                mimetypes.guess_type(photo.original_name)[0]
+                or "application/octet-stream"
+            ),
+        )
     return send_uploaded_file(
         photo.filename,
         ("prototype-photos",),
@@ -6619,6 +6711,16 @@ def public_phase_problem_statement(statement_id):
         "phase-problem-statements", "problem-statements"
     }:
         abort(404)
+    if statement.stored_content:
+        return send_file(
+            io.BytesIO(statement.stored_content.data),
+            mimetype="application/pdf",
+            as_attachment=True,
+            download_name=(
+                secure_filename(statement.original_name)
+                or "problem-statement.pdf"
+            ),
+        )
     return send_uploaded_file(
         statement.filename,
         (statement.storage_folder, "phase-problem-statements", "problem-statements"),

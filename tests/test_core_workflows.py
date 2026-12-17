@@ -3642,6 +3642,17 @@ class CoreWorkflowTests(unittest.TestCase):
         public_photo.close()
         self.assertEqual(public_photo.status_code, 200)
         self.assertTrue(photo_bytes.startswith(b"\x89PNG\r\n\x1a\n"))
+        with self.app.app_context():
+            photo = db.session.get(PhaseProjectPhoto, photo_id)
+            os.remove(os.path.join(
+                self.upload_dir.name, "prototype-photos", photo.filename
+            ))
+        photo_after_local_file_loss = public_client.get(
+            f"/project-photos/{photo_id}"
+        )
+        self.assertEqual(photo_after_local_file_loss.status_code, 200)
+        self.assertEqual(photo_after_local_file_loss.get_data(), photo_bytes)
+        photo_after_local_file_loss.close()
 
         member_client = self.app.test_client()
         dashboard_cases = [
@@ -3684,6 +3695,14 @@ class CoreWorkflowTests(unittest.TestCase):
         self.assertIn(f"/project-photos/{photo_id}".encode(), admin_dashboard.data)
         self.assertIn(b"Prototype photo for FT_01", admin_dashboard.data)
         self.assertIn(b"<strong>FT_01</strong>", admin_dashboard.data)
+        backup_response = admin_client.get("/admin/data/backup")
+        self.assertEqual(backup_response.status_code, 200)
+        with zipfile.ZipFile(io.BytesIO(backup_response.data)) as backup:
+            stored_photo_path = (
+                f"uploads/prototype-photos/{photo_id}-prototype.png"
+            )
+            self.assertIn(stored_photo_path, backup.namelist())
+            self.assertEqual(backup.read(stored_photo_path), photo_bytes)
 
         with self.app.app_context():
             assignment = db.session.get(PhaseTeamAssignment, assignment_id)
@@ -7484,8 +7503,22 @@ class CoreWorkflowTests(unittest.TestCase):
             f"/project-problem-statements/{statement_id}"
         )
         self.assertEqual(download_response.status_code, 200)
-        self.assertTrue(download_response.get_data().startswith(b"%PDF-1.7"))
+        pdf_bytes = download_response.get_data()
+        self.assertTrue(pdf_bytes.startswith(b"%PDF-1.7"))
         download_response.close()
+        with self.app.app_context():
+            statement = db.session.get(PhaseProblemStatement, statement_id)
+            os.remove(os.path.join(
+                self.upload_dir.name,
+                "phase-problem-statements",
+                statement.filename,
+            ))
+        pdf_after_local_file_loss = leader_client.get(
+            f"/project-problem-statements/{statement_id}"
+        )
+        self.assertEqual(pdf_after_local_file_loss.status_code, 200)
+        self.assertEqual(pdf_after_local_file_loss.get_data(), pdf_bytes)
+        pdf_after_local_file_loss.close()
         admin_client = self.app.test_client()
         self.assertEqual(admin_client.post("/login", data={
             "username": "admin",

@@ -116,6 +116,23 @@ class PhaseProjectPhoto(db.Model):
     uploader = db.relationship("User")
 
 
+class PhaseProjectPhotoContent(db.Model):
+    photo_id = db.Column(
+        db.Integer,
+        db.ForeignKey("phase_project_photo.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    data = db.Column(db.LargeBinary, nullable=False)
+    photo = db.relationship(
+        "PhaseProjectPhoto",
+        backref=db.backref(
+            "stored_content",
+            uselist=False,
+            cascade="all, delete-orphan",
+        ),
+    )
+
+
 class PhaseProblemStatement(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     phase_team_assignment_id = db.Column(
@@ -132,6 +149,23 @@ class PhaseProblemStatement(db.Model):
         "PhaseTeamAssignment", backref="problem_statement_files"
     )
     uploader = db.relationship("User")
+
+
+class PhaseProblemStatementContent(db.Model):
+    statement_id = db.Column(
+        db.Integer,
+        db.ForeignKey("phase_problem_statement.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    data = db.Column(db.LargeBinary, nullable=False)
+    statement = db.relationship(
+        "PhaseProblemStatement",
+        backref=db.backref(
+            "stored_content",
+            uselist=False,
+            cascade="all, delete-orphan",
+        ),
+    )
 
 
 class PhaseJudgeEvaluation(db.Model):
