@@ -46,7 +46,7 @@ from werkzeug.utils import secure_filename
 from werkzeug.exceptions import HTTPException
 from .extensions import csrf, db
 from .onlyoffice import InvalidOnlyOfficeToken, decode_onlyoffice_token, encode_onlyoffice_token
-from .models import AcademicYear, PhaseAdminEvaluation, PhaseJudgeEvaluation, PhaseMentorEvaluation, PhaseProblemStatement, PhaseProjectPhoto, PhaseTeamAssignment, PhaseUserAssignment, ProjectPhase, User, Team, TeamMember, Domain, Evaluation, AdminEvaluation, MentorEvaluation, TeamTask, WorkTask, WorkTaskAssignment, TaskDeadlineReminder, TeamChatMessage, AdminChatMessage, Nomination, ProjectVideo, TeamSubmission, TeamProblemStatement, Winner, DomainResultPublication, UserNotification, CertificateType, CertificateTemplate, Certificate, Announcement, AuditLog, JudgeAssignment, MentorTeamAssignment, CoordinatorDomainAssignment, CoordinatorTeamAssignment, LoginAttempt, SiteSetting, Attendance
+from .models import AcademicYear, PhaseAdminEvaluation, PhaseJudgeEvaluation, PhaseMentorEvaluation, PhaseProblemStatement, PhaseProjectPhoto, PhaseTeamAssignment, PhaseUserAssignment, ProjectPhase, User, Team, TeamMember, TeamMemberChangeRequest, Domain, Evaluation, AdminEvaluation, MentorEvaluation, TeamTask, WorkTask, WorkTaskAssignment, TaskDeadlineReminder, TeamChatMessage, AdminChatMessage, Nomination, ProjectVideo, TeamSubmission, TeamProblemStatement, Winner, DomainResultPublication, UserNotification, CertificateType, CertificateTemplate, Certificate, Announcement, AuditLog, JudgeAssignment, MentorTeamAssignment, CoordinatorDomainAssignment, CoordinatorTeamAssignment, LoginAttempt, SiteSetting, Attendance
 from .rich_text import sanitize_rich_text
 
 main = Blueprint("main", __name__)
@@ -3369,9 +3369,11 @@ def end_admin_impersonation():
 @login_required
 def account_profile():
     member = current_user.member_record if current_user.role == "team_member" else None
-    has_student_profile = (
-        current_user.role in {"team_leader", "coordinator"} or member is not None
-    )
+    has_student_profile = current_user.role in {
+        "team_leader",
+        "team_member",
+        "coordinator",
+    }
     profile_prn = member.prn if member else current_user.prn
     profile_roll_number = member.roll_number if member else current_user.roll_number
     profile_year = member.year if member else current_user.academic_year
@@ -3418,8 +3420,8 @@ def account_profile():
             return render_template(
                 "auth/profile.html", **profile_context
             ), 400
-        if prn and not re.fullmatch(r"[A-Z0-9_/-]{3,60}", prn):
-            flash("PRN must contain 3–60 letters, numbers, underscores, slashes or hyphens.", "danger")
+        if has_student_profile and not re.fullmatch(r"[A-Z0-9_/-]{3,60}", prn):
+            flash("Enter a PRN containing 3–60 letters, numbers, underscores, slashes or hyphens.", "danger")
             return render_template(
                 "auth/profile.html", **profile_context
             ), 400
@@ -3471,7 +3473,7 @@ def account_profile():
             current_user.department = department
             current_user.academic_year = year_choice
             current_user.division = division
-        elif current_user.role in {"team_leader", "coordinator"}:
+        elif current_user.role in {"team_leader", "team_member", "coordinator"}:
             existing_member_prn = (
                 TeamMember.query.filter(
                     db.func.upper(TeamMember.prn) == prn,
@@ -3773,7 +3775,8 @@ def admin_dashboard():
     nominations_generated = db.session.get(SiteSetting, "nominations_generated")
     return render_template("admin/dashboard.html",
         teams=Team.query.count(), users=User.query.count(),
-        members=TeamMember.query.count(), videos=ProjectVideo.query.count(),
+        members=TeamMember.query.filter_by(active=True).count(),
+        videos=ProjectVideo.query.count(),
         student_login_count=student_login_count,
         faculty_login_count=faculty_login_count,
         pending=Team.query.filter_by(registration_status="Pending").count(),
@@ -3810,6 +3813,9 @@ def admin_dashboard():
         },
         ranked_domains=ranked_domains,
         all_accounts=all_accounts,
+        pending_team_member_requests=TeamMemberChangeRequest.query.filter_by(
+            status="Pending"
+        ).order_by(TeamMemberChangeRequest.created_at.asc()).all(),
         account_team_labels=account_team_labels,
         account_contacts=account_contacts,
         mentor_count=sum(1 for user in all_accounts if user.role == "mentor"),
@@ -3916,7 +3922,7 @@ def admin_overview(section):
             query = query.filter_by(registration_status="Pending")
         teams = query.all()
     elif section == "members":
-        members = TeamMember.query.join(Team).order_by(
+        members = TeamMember.query.filter_by(active=True).join(Team).order_by(
             Team.team_code, TeamMember.full_name
         ).all()
     elif section == "videos":
@@ -4911,14 +4917,23 @@ def admin_users():
                     CoordinatorDomainAssignment.query.filter_by(
                         coordinator_id=user.id
                     ).delete()
-                    TeamMember.query.filter_by(user_id=user.id).update(
-                        {"user_id": None}, synchronize_session=False
-                    )
+                    existing_member = TeamMember.query.filter_by(
+                        user_id=user.id
+                    ).first()
+                    if existing_member:
+                        existing_member.user = None
+                        existing_member.active = False
                 user.role = role
                 user.display_name = display_name
                 user.email = email
                 user.phone = phone
                 user.team_id = team_id
+                if role not in {"team_leader", "team_member", "coordinator"}:
+                    user.prn = ""
+                    user.roll_number = ""
+                    user.department = ""
+                    user.academic_year = ""
+                    user.division = ""
                 user.set_password(password)
                 db.session.add(user)
                 return user
@@ -4946,15 +4961,21 @@ def admin_users():
                     existing_prn = TeamMember.query.filter(
                         db.func.upper(TeamMember.prn) == prn
                     ).first()
+                    existing_user_prn = User.query.filter(
+                        db.func.upper(User.prn) == prn,
+                        User.id != (existing_user.id if existing_user else -1),
+                    ).first()
                     if not full_name or len(full_name) > 150:
                         flash("Enter a member name of at most 150 characters.", "danger")
                     elif not re.fullmatch(r"[A-Z0-9_/-]{3,60}", prn):
-                        flash("Student ID must contain 3–60 letters, numbers, underscores, slashes or hyphens.", "danger")
+                        flash("PRN must contain 3–60 letters, numbers, underscores, slashes or hyphens.", "danger")
                     elif existing_prn and (
                         not existing_user
                         or existing_prn.user_id != existing_user.id
                     ):
                         flash("That PRN is already registered to a team.", "danger")
+                    elif existing_user_prn:
+                        flash("That PRN is already assigned to another user.", "danger")
                     elif department != "Computer Science and Engineering":
                         flash("Department must be Computer Science and Engineering.", "danger")
                     elif student_year not in {"FY", "SY", "TY", "B-Tech"}:
@@ -4980,18 +5001,35 @@ def admin_users():
                         user.department = member_values[2]
                         user.academic_year = member_values[3]
                         user.division = member_values[4]
-                        db.session.add(
-                            TeamMember(
-                                team_id=team.id,
-                                full_name=member_values[0],
-                                prn=member_values[1],
-                                department=member_values[2],
-                                year=member_values[3],
-                                division=member_values[4],
-                                email=email,
-                                phone=phone,
-                                user=user,
+                        member_record = TeamMember(
+                            team_id=team.id,
+                            full_name=member_values[0],
+                            prn=member_values[1],
+                            department=member_values[2],
+                            year=member_values[3],
+                            division=member_values[4],
+                            email=email,
+                            phone=phone,
+                            user=user,
+                        )
+                        db.session.add(member_record)
+                        db.session.flush()
+                        active_phase_assignments = (
+                            PhaseTeamAssignment.query.join(ProjectPhase)
+                            .filter(
+                                PhaseTeamAssignment.team_id == team.id,
+                                ProjectPhase.completed.is_(False),
+                                ProjectPhase.academic_year.has(active=True),
                             )
+                            .all()
+                        )
+                        db.session.add_all(
+                            PhaseUserAssignment(
+                                phase_team_assignment_id=assignment.id,
+                                user_id=user.id,
+                                role="team_member",
+                            )
+                            for assignment in active_phase_assignments
                         )
                     log(account_action(), f"{username} ({role}) · {team.team_code}")
                     db.session.commit()
@@ -5136,9 +5174,12 @@ def delete_user(user_id):
         return redirect(url_for("main.admin_users"))
 
     username = user.username
+    if user.member_record:
+        user.member_record.active = False
     TeamMember.query.filter_by(user_id=user.id).update(
         {"user_id": None}, synchronize_session=False
     )
+    PhaseUserAssignment.query.filter_by(user_id=user.id).delete()
     AuditLog.query.filter_by(user_id=user.id).update(
         {"user_id": None}, synchronize_session=False
     )
@@ -5148,8 +5189,25 @@ def delete_user(user_id):
     CoordinatorTeamAssignment.query.filter_by(coordinator_id=user.id).delete()
     CoordinatorDomainAssignment.query.filter_by(coordinator_id=user.id).delete()
     log("Deleted user account", username)
-    db.session.delete(user)
-    db.session.commit()
+    try:
+        db.session.delete(user)
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        user = db.get_or_404(User, user_id)
+        user.active = False
+        if user.member_record:
+            user.member_record.active = False
+        log(
+            "Deactivated account instead of deleting",
+            f"{username}: linked records must be retained",
+        )
+        db.session.commit()
+        flash(
+            f"Account {username} has linked history, so it was deactivated instead of deleted.",
+            "warning",
+        )
+        return redirect(url_for("main.admin_users"))
     flash(f"Account {username} was deleted.", "success")
     return redirect(url_for("main.admin_users"))
 
@@ -5272,55 +5330,20 @@ def update_member_project_details():
 
 
 @main.route("/team/members", methods=["POST"])
-@roles_required("team_leader", "team_member", "coordinator")
+@roles_required("coordinator", "mentor")
 def register_team_member():
-    def registration_dashboard():
-        if current_user.role == "team_leader":
-            return url_for("main.team_dashboard")
-        if current_user.role == "team_member":
-            return url_for("main.member_dashboard")
-        return url_for("main.simple_dashboard", role="Coordinator")
-
-    if current_user.role == "coordinator":
-        team_id = request.form.get("team_id", type=int)
-        team = db.session.get(Team, team_id) if team_id else None
-        if not team or not can_view_team(current_user, team):
-            abort(403)
-    else:
-        team = db.session.get(Team, current_user.team_id)
+    dashboard = url_for(
+        "main.simple_dashboard",
+        role="Coordinator" if current_user.role == "coordinator" else "Mentor",
+    )
+    team_id = request.form.get("team_id", type=int)
+    team = db.session.get(Team, team_id) if team_id else None
+    if not team or not can_view_team(current_user, team):
+        abort(403)
     if not team:
         abort(403)
     if published_results():
         abort(409, description="Team membership is frozen after nominations are published.")
-
-    phase_assignment_id = request.form.get("phase_team_assignment_id", type=int)
-    if phase_assignment_id:
-        phase_assignment = phase_assignment_for_user(
-            phase_assignment_id,
-            current_user,
-            {current_user.role},
-        )
-    else:
-        active_year = AcademicYear.query.filter_by(active=True).first()
-        active_phase = (
-            ProjectPhase.query.filter_by(academic_year_id=active_year.id)
-            .filter_by(completed=False)
-            .order_by(ProjectPhase.phase_number.desc())
-            .first()
-            if active_year else None
-        )
-        phase_assignment = (
-            PhaseTeamAssignment.query.filter_by(
-                phase_id=active_phase.id, team_id=team.id
-            ).first()
-            if active_phase else None
-        )
-    if (
-        not phase_assignment
-        or phase_assignment.team_id != team.id
-        or phase_assignment.phase.completed
-    ):
-        abort(409, description="Select an open phase assigned to this team.")
 
     full_name = request.form.get("full_name", "").strip()
     prn = request.form.get("prn", "").strip().upper()
@@ -5332,19 +5355,19 @@ def register_team_member():
     phone = request.form.get("phone", "").strip()
     if not full_name or len(full_name) > 150:
         flash("Enter a valid member name.", "danger")
-        return redirect(registration_dashboard())
+        return redirect(dashboard)
     if not re.fullmatch(r"[A-Z0-9_/-]{3,60}", prn):
-        flash("Student ID must contain 3–60 letters, numbers, underscores, slashes or hyphens.", "danger")
-        return redirect(registration_dashboard())
+        flash("PRN must contain 3–60 letters, numbers, underscores, slashes or hyphens.", "danger")
+        return redirect(dashboard)
     if department != "Computer Science and Engineering":
         flash("Department must be Computer Science and Engineering.", "danger")
-        return redirect(registration_dashboard())
+        return redirect(dashboard)
     if year not in {"FY", "SY", "TY", "B-Tech"}:
         flash("Select a valid year: FY, SY, TY, or B-Tech.", "danger")
-        return redirect(registration_dashboard())
+        return redirect(dashboard)
     if division not in {"A", "B", "C"}:
         flash("Select a valid division: A, B, or C.", "danger")
-        return redirect(registration_dashboard())
+        return redirect(dashboard)
     if (
         len(roll_number) > 40
         or len(department) > 100
@@ -5354,32 +5377,23 @@ def register_team_member():
         or len(phone) > 40
     ):
         flash("One or more member details are too long. Check the form and try again.", "danger")
-        return redirect(registration_dashboard())
-    if TeamMember.query.filter(db.func.upper(TeamMember.prn) == prn).first():
+        return redirect(dashboard)
+    if (
+        TeamMember.query.filter(db.func.upper(TeamMember.prn) == prn).first()
+        or User.query.filter(db.func.upper(User.prn) == prn).first()
+    ):
         flash("That PRN is already registered to a team.", "danger")
-        return redirect(registration_dashboard())
+        return redirect(dashboard)
+    if TeamMemberChangeRequest.query.filter_by(
+        action="add", status="Pending", prn=prn
+    ).first():
+        flash("A pending request already uses that PRN.", "warning")
+        return redirect(dashboard)
 
-    username_base = "M_" + re.sub(r"[^A-Z0-9]", "", prn)[:65]
-    username = username_base
-    if User.query.filter_by(username=username).first():
-        username = f"{username_base[:65]}_{secrets.token_hex(3).upper()}"
-    password = secrets.token_urlsafe(9)
-    account = User(
-        username=username,
-        role="team_member",
-        display_name=full_name,
-        email=email,
-        phone=phone,
-        prn=prn,
-        roll_number=roll_number,
-        department=department,
+    change_request = TeamMemberChangeRequest(
         team_id=team.id,
-        academic_year=year,
-        division=division,
-    )
-    account.set_password(password)
-    member = TeamMember(
-        team_id=team.id,
+        requested_by=current_user.id,
+        action="add",
         full_name=full_name,
         prn=prn,
         roll_number=roll_number,
@@ -5388,58 +5402,52 @@ def register_team_member():
         division=division,
         email=email,
         phone=phone,
-        user=account,
     )
-    db.session.add(member)
-    db.session.flush()
-    db.session.add(
-        PhaseUserAssignment(
-            phase_team_assignment_id=phase_assignment.id,
-            user_id=account.id,
-            role="team_member",
-        )
-    )
-    log("Registered a team member", team.team_code)
+    db.session.add(change_request)
+    log("Requested team member addition", f"{team.team_code}: {prn}")
     db.session.commit()
-    credentials = {"username": username, "password": password}
-    if current_user.role != "team_leader":
-        session["new_member_credentials"] = credentials
-        return redirect(
-            url_for("main.member_dashboard")
-            if current_user.role == "team_member"
-            else url_for("main.simple_dashboard", role="Coordinator")
-        )
-    return render_template(
-        "team/dashboard.html",
-        team=team,
-        phase_assignments_by_team=visible_phase_assignments_by_team(current_user),
-        team_phase_assignments=visible_phase_assignments_by_team(current_user).get(
-            team.id, []
-        ),
-        certificates=certificates_for_user(current_user),
-        videos=ProjectVideo.query.filter_by(team_id=team.id)
-        .order_by(ProjectVideo.uploaded_at.desc()).all(),
-        score_details=approved_team_score_details(team),
-        new_member_credentials=credentials,
-    )
+    flash("Member addition request sent to the admin for approval.", "success")
+    return redirect(dashboard)
 
 
 @main.route("/team/members/<int:member_id>", methods=["POST"])
-@roles_required("team_leader", "coordinator")
+@roles_required("coordinator", "mentor")
 def update_registered_team_member(member_id):
     member = db.session.get(TeamMember, member_id)
-    if not member:
+    if not member or not member.active:
         abort(404)
     team = db.session.get(Team, member.team_id)
     if not team:
         abort(404)
-    if current_user.role == "team_leader":
-        if member.team_id != current_user.team_id:
-            abort(403)
-    elif not can_view_team(current_user, team):
+    if not can_view_team(current_user, team):
         abort(403)
     if published_results():
         abort(409, description="Team membership is frozen after nominations are published.")
+    dashboard = url_for(
+        "main.simple_dashboard",
+        role="Coordinator" if current_user.role == "coordinator" else "Mentor",
+    )
+    action = request.form.get("action", "update")
+    if action not in {"update", "remove"}:
+        abort(400, description="Invalid roster change request.")
+    if TeamMemberChangeRequest.query.filter_by(
+        member_id=member.id, status="Pending"
+    ).first():
+        flash("An admin decision is already pending for this member.", "warning")
+        return redirect(dashboard)
+
+    if action == "remove":
+        change_request = TeamMemberChangeRequest(
+            team_id=team.id,
+            member_id=member.id,
+            requested_by=current_user.id,
+            action="remove",
+        )
+        db.session.add(change_request)
+        log("Requested team member removal", f"{team.team_code}: {member.prn}")
+        db.session.commit()
+        flash("Member removal request sent to the admin for approval.", "success")
+        return redirect(dashboard)
 
     full_name = request.form.get("full_name", "").strip()
     prn = request.form.get("prn", "").strip().upper()
@@ -5451,39 +5459,19 @@ def update_registered_team_member(member_id):
     phone = request.form.get("phone", "").strip()
     if not full_name or len(full_name) > 150:
         flash("Enter a valid member name.", "danger")
-        return redirect(
-            url_for("main.team_dashboard")
-            if current_user.role == "team_leader"
-            else url_for("main.simple_dashboard", role="Coordinator")
-        )
+        return redirect(dashboard)
     if not re.fullmatch(r"[A-Z0-9_/-]{3,60}", prn):
-        flash("Student ID must contain 3–60 letters, numbers, underscores, slashes or hyphens.", "danger")
-        return redirect(
-            url_for("main.team_dashboard")
-            if current_user.role == "team_leader"
-            else url_for("main.simple_dashboard", role="Coordinator")
-        )
+        flash("PRN must contain 3–60 letters, numbers, underscores, slashes or hyphens.", "danger")
+        return redirect(dashboard)
     if department != "Computer Science and Engineering":
         flash("Department must be Computer Science and Engineering.", "danger")
-        return redirect(
-            url_for("main.team_dashboard")
-            if current_user.role == "team_leader"
-            else url_for("main.simple_dashboard", role="Coordinator")
-        )
+        return redirect(dashboard)
     if year_choice not in {"FY", "SY", "TY", "B-Tech"}:
         flash("Select a valid year: FY, SY, TY, or B-Tech.", "danger")
-        return redirect(
-            url_for("main.team_dashboard")
-            if current_user.role == "team_leader"
-            else url_for("main.simple_dashboard", role="Coordinator")
-        )
+        return redirect(dashboard)
     if division not in {"A", "B", "C"}:
         flash("Select a valid division: A, B, or C.", "danger")
-        return redirect(
-            url_for("main.team_dashboard")
-            if current_user.role == "team_leader"
-            else url_for("main.simple_dashboard", role="Coordinator")
-        )
+        return redirect(dashboard)
     if (
         len(roll_number) > 40
         or len(email) > 150
@@ -5491,48 +5479,235 @@ def update_registered_team_member(member_id):
         or len(division) > 10
     ):
         flash("One or more member details are too long. Check the form and try again.", "danger")
-        return redirect(
-            url_for("main.team_dashboard")
-            if current_user.role == "team_leader"
-            else url_for("main.simple_dashboard", role="Coordinator")
-        )
+        return redirect(dashboard)
     duplicate = TeamMember.query.filter(
         db.func.upper(TeamMember.prn) == prn,
         TeamMember.id != member.id,
     ).first()
-    if duplicate:
+    duplicate_user_prn = User.query.filter(
+        db.func.upper(User.prn) == prn,
+        User.id != (member.user_id or -1),
+    ).first()
+    if duplicate or duplicate_user_prn:
         flash("That PRN is already registered to another team.", "danger")
-        return redirect(
-            url_for("main.team_dashboard")
-            if current_user.role == "team_leader"
-            else url_for("main.simple_dashboard", role="Coordinator")
-        )
+        return redirect(dashboard)
 
-    member.full_name = full_name
-    member.prn = prn
-    member.roll_number = roll_number
-    member.department = department
-    member.year = year_choice
-    member.division = division
-    member.email = email
-    member.phone = phone
-    if member.user:
-        member.user.display_name = full_name
-        member.user.prn = prn
-        member.user.roll_number = roll_number
-        member.user.department = department
-        member.user.email = email
-        member.user.phone = phone
-        member.user.academic_year = year_choice
-        member.user.division = division
-    log("Updated a registered team member", team.team_code)
-    db.session.commit()
-    flash("Member details updated.", "success")
-    return redirect(
-        url_for("main.team_dashboard")
-        if current_user.role == "team_leader"
-        else url_for("main.simple_dashboard", role="Coordinator")
+    change_request = TeamMemberChangeRequest(
+        team_id=team.id,
+        member_id=member.id,
+        requested_by=current_user.id,
+        action="update",
+        full_name=full_name,
+        prn=prn,
+        roll_number=roll_number,
+        department=department,
+        year=year_choice,
+        division=division,
+        email=email,
+        phone=phone,
     )
+    db.session.add(change_request)
+    log("Requested team member update", f"{team.team_code}: {member.prn}")
+    db.session.commit()
+    flash("Member update request sent to the admin for approval.", "success")
+    return redirect(dashboard)
+
+
+@main.route("/admin/team-member-requests/<int:request_id>", methods=["POST"])
+@roles_required("admin")
+def review_team_member_change_request(request_id):
+    change_request = db.get_or_404(TeamMemberChangeRequest, request_id)
+    if change_request.status != "Pending":
+        abort(409, description="This roster request has already been reviewed.")
+    decision = request.form.get("decision", "")
+    if decision not in {"approve", "reject"}:
+        abort(400, description="Choose approve or reject.")
+    if decision == "reject":
+        change_request.status = "Rejected"
+        change_request.reviewed_by = current_user.id
+        change_request.reviewed_at = datetime.utcnow()
+        log(
+            "Rejected team member change request",
+            f"{change_request.team.team_code}: {change_request.action}",
+        )
+        db.session.commit()
+        flash("Roster change request rejected.", "success")
+        return redirect(url_for("main.admin_dashboard"))
+
+    if published_results():
+        abort(409, description="Team membership is frozen after nominations are published.")
+
+    team = change_request.team
+    member = change_request.member
+    if change_request.action == "add":
+        username = request.form.get("username", "").strip()
+        password = request.form.get("password", "")
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{3,80}", username):
+            flash("Admin must enter a username of 3–80 letters, numbers, dots, underscores or hyphens.", "danger")
+            return redirect(url_for("main.admin_dashboard"))
+        if User.query.filter_by(username=username).first():
+            flash("That username is already assigned. Choose a different username.", "danger")
+            return redirect(url_for("main.admin_dashboard"))
+        if len(password) < 4:
+            flash("Enter a temporary password of at least 4 characters.", "danger")
+            return redirect(url_for("main.admin_dashboard"))
+        if TeamMember.query.filter(
+            db.func.upper(TeamMember.prn) == change_request.prn
+        ).first():
+            flash("That PRN has already been registered. Reject or correct the request.", "danger")
+            return redirect(url_for("main.admin_dashboard"))
+        if User.query.filter(
+            db.func.upper(User.prn) == change_request.prn
+        ).first():
+            flash("That PRN is already assigned to another user. Reject or correct the request.", "danger")
+            return redirect(url_for("main.admin_dashboard"))
+        user = User(
+            username=username,
+            role="team_member",
+            display_name=change_request.full_name,
+            email=change_request.email,
+            phone=change_request.phone,
+            prn=change_request.prn,
+            roll_number=change_request.roll_number,
+            department=change_request.department,
+            academic_year=change_request.year,
+            division=change_request.division,
+            team_id=team.id,
+        )
+        user.set_password(password)
+        member = TeamMember(
+            team_id=team.id,
+            full_name=change_request.full_name,
+            prn=change_request.prn,
+            roll_number=change_request.roll_number,
+            department=change_request.department,
+            year=change_request.year,
+            division=change_request.division,
+            email=change_request.email,
+            phone=change_request.phone,
+            user=user,
+        )
+        db.session.add(member)
+        db.session.flush()
+        active_phase_assignments = (
+            PhaseTeamAssignment.query.join(ProjectPhase)
+            .filter(
+                PhaseTeamAssignment.team_id == team.id,
+                ProjectPhase.completed.is_(False),
+                ProjectPhase.academic_year.has(active=True),
+            )
+            .all()
+        )
+        db.session.add_all(
+            PhaseUserAssignment(
+                phase_team_assignment_id=assignment.id,
+                user_id=user.id,
+                role="team_member",
+            )
+            for assignment in active_phase_assignments
+        )
+        log("Approved team member addition", f"{team.team_code}: {username}")
+        flash(
+            f"Member added to {team.team_code}. Username: {username}; share the temporary password securely.",
+            "success",
+        )
+    elif change_request.action == "update":
+        if not member or not member.active:
+            abort(409, description="The requested member is no longer active.")
+        if TeamMember.query.filter(
+            db.func.upper(TeamMember.prn) == change_request.prn,
+            TeamMember.id != member.id,
+        ).first():
+            flash("That PRN is already registered. Reject or correct the request.", "danger")
+            return redirect(url_for("main.admin_dashboard"))
+        if User.query.filter(
+            db.func.upper(User.prn) == change_request.prn,
+            User.id != (member.user_id or -1),
+        ).first():
+            flash("That PRN is already assigned to another user. Reject or correct the request.", "danger")
+            return redirect(url_for("main.admin_dashboard"))
+        for field in (
+            "full_name",
+            "prn",
+            "roll_number",
+            "department",
+            "year",
+            "division",
+            "email",
+            "phone",
+        ):
+            setattr(member, field, getattr(change_request, field))
+        if member.user:
+            member.user.display_name = member.full_name
+            member.user.prn = member.prn
+            member.user.roll_number = member.roll_number
+            member.user.department = member.department
+            member.user.academic_year = member.year
+            member.user.division = member.division
+            member.user.email = member.email
+            member.user.phone = member.phone
+        log("Approved team member update", f"{team.team_code}: {member.prn}")
+        flash("Member details updated after admin approval.", "success")
+    elif change_request.action == "remove":
+        if not member or not member.active:
+            abort(409, description="The requested member is no longer active.")
+        member.active = False
+        if member.user:
+            member.user.active = False
+            remove_member_from_open_phases(member)
+        log("Approved team member removal", f"{team.team_code}: {member.prn}")
+        flash("Member removed from the active team roster.", "success")
+    else:
+        abort(400, description="Invalid roster request action.")
+
+    change_request.status = "Approved"
+    change_request.reviewed_by = current_user.id
+    change_request.reviewed_at = datetime.utcnow()
+    db.session.commit()
+    return redirect(url_for("main.admin_dashboard"))
+
+
+def remove_member_from_open_phases(member):
+    if not member.user:
+        return
+    assignments = (
+        PhaseTeamAssignment.query.join(ProjectPhase)
+        .filter(
+            PhaseTeamAssignment.team_id == member.team_id,
+            ProjectPhase.completed.is_(False),
+            ProjectPhase.academic_year.has(active=True),
+        )
+        .all()
+    )
+    assignment_ids = [assignment.id for assignment in assignments]
+    if assignment_ids:
+        PhaseUserAssignment.query.filter(
+            PhaseUserAssignment.user_id == member.user.id,
+            PhaseUserAssignment.phase_team_assignment_id.in_(assignment_ids),
+        ).delete(synchronize_session=False)
+
+
+@main.route("/admin/team-members/<int:member_id>/remove", methods=["POST"])
+@roles_required("admin")
+def admin_remove_team_member(member_id):
+    member = db.get_or_404(TeamMember, member_id)
+    if not member.active:
+        flash("That student is already inactive in the roster.", "warning")
+        return redirect(url_for("main.admin_teams"))
+    if published_results():
+        abort(409, description="Team membership is frozen after nominations are published.")
+    member.active = False
+    if member.user:
+        member.user.active = False
+        remove_member_from_open_phases(member)
+    log("Removed team member from active roster", f"{member.team.team_code}: {member.prn}")
+    db.session.commit()
+    flash(
+        f"{member.full_name} was deleted from the active team roster. "
+        "The login was disabled and historical attendance was retained.",
+        "success",
+    )
+    return redirect(url_for("main.admin_teams"))
 
 
 @main.route("/team/video", methods=["POST"])
@@ -5859,7 +6034,6 @@ def member_dashboard():
         ),
         final_leaderboard_published=final_results_available,
         academic_years=AcademicYear.query.order_by(AcademicYear.year.desc()).all(),
-        new_member_credentials=session.pop("new_member_credentials", None),
         attendance=Attendance.query.filter_by(
             member_id=current_user.member_record.id
         ).order_by(Attendance.event_date.desc()).all() if current_user.member_record else [],
@@ -7474,8 +7648,23 @@ def team_results(team):
 @roles_required("team_member")
 def update_member_profile():
     member = current_user.member_record
-    if not member:
+    if not member or not member.active:
         abort(403)
+    prn = request.form.get("prn", member.prn or "").strip().upper()
+    if not re.fullmatch(r"[A-Z0-9_/-]{3,60}", prn):
+        flash("PRN must contain 3–60 letters, numbers, underscores, slashes or hyphens.", "danger")
+        return redirect(url_for("main.member_dashboard"))
+    duplicate_prn = TeamMember.query.filter(
+        db.func.upper(TeamMember.prn) == prn,
+        TeamMember.id != member.id,
+    ).first()
+    duplicate_user_prn = User.query.filter(
+        db.func.upper(User.prn) == prn,
+        User.id != current_user.id,
+    ).first()
+    if duplicate_prn or duplicate_user_prn:
+        flash("That PRN is already registered to another student.", "danger")
+        return redirect(url_for("main.member_dashboard"))
     profile_values = {}
     for field, limit in (
         ("full_name", 150),
@@ -7502,7 +7691,9 @@ def update_member_profile():
         return redirect(url_for("main.member_dashboard"))
     for field, value in profile_values.items():
         setattr(member, field, value)
+    member.prn = prn
     current_user.display_name = member.full_name
+    current_user.prn = member.prn
     current_user.email = member.email
     current_user.phone = member.phone
     current_user.roll_number = member.roll_number
@@ -7533,6 +7724,9 @@ def simple_dashboard(role):
         team.id: team_results(team) for team in teams
         if team.domain_id and domain_result_published(team.domain_id)
     }
+    roster_change_requests = TeamMemberChangeRequest.query.filter_by(
+        requested_by=current_user.id
+    ).order_by(TeamMemberChangeRequest.created_at.desc()).limit(20).all()
     return render_template(
         "generic/dashboard.html",
         heading=f"{role} Dashboard",
@@ -7576,9 +7770,8 @@ def simple_dashboard(role):
             ).order_by(MentorEvaluation.submitted_at.desc()).all()
             for team in teams
         },
+        roster_change_requests=roster_change_requests,
         certificates=certificates_for_user(current_user),
-
-        new_member_credentials=session.pop("new_member_credentials", None),
     )
 
 
@@ -7640,7 +7833,10 @@ def attendance():
     except ValueError:
         abort(400, description="Attendance date must use YYYY-MM-DD format.")
     members = (
-        TeamMember.query.filter(TeamMember.team_id.in_(team_ids))
+        TeamMember.query.filter(
+            TeamMember.team_id.in_(team_ids),
+            TeamMember.active.is_(True),
+        )
         .join(Team)
         .order_by(Team.team_code, TeamMember.full_name)
         .all()

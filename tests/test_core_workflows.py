@@ -54,6 +54,7 @@ from app.models import (
     TeamSubmission,
     TeamChatMessage,
     TeamMember,
+    TeamMemberChangeRequest,
     TeamTask,
     TaskDeadlineReminder,
     WorkTask,
@@ -2213,11 +2214,74 @@ class CoreWorkflowTests(unittest.TestCase):
         self.assertIn(b"FT_01", response.data)
         self.assertEqual(self.client.get("/admin").status_code, 403)
 
-    def test_team_leader_can_register_member_and_get_one_time_login(self):
+    def test_leaders_and_members_cannot_manage_team_members(self):
+        with self.app.app_context():
+            team = Team.query.filter_by(team_code="FT_01").one()
+            member_user = User(username="roster_member", role="team_member", team_id=team.id)
+            member_user.set_password("MemberPassword123!")
+            db.session.add(TeamMember(
+                team_id=team.id,
+                full_name="Roster Member",
+                prn="ROSTER001",
+                user=member_user,
+            ))
+            db.session.commit()
+            member_id = TeamMember.query.filter_by(prn="ROSTER001").one().id
+
         self.assertEqual(self.login("FT_01", "ChangeMe123!").status_code, 302)
-        response = self.client.post(
+        leader_dashboard = self.client.get("/team")
+        self.assertEqual(leader_dashboard.status_code, 200)
+        self.assertNotIn(b"People make the project", leader_dashboard.data)
+        self.assertNotIn(b"Add team member", leader_dashboard.data)
+        self.assertEqual(self.client.post(
+            "/team/members",
+            data={"full_name": "Unauthorized", "prn": "UNAUTHORIZED001"},
+        ).status_code, 403)
+        self.assertEqual(self.client.post(
+            f"/team/members/{member_id}",
+            data={"full_name": "Unauthorized"},
+        ).status_code, 403)
+
+        member_client = self.app.test_client()
+        self.assertEqual(member_client.post("/login", data={
+            "username": "roster_member",
+            "password": "MemberPassword123!",
+            "role": "team_member",
+        }).status_code, 302)
+        member_dashboard = member_client.get("/member")
+        self.assertEqual(member_dashboard.status_code, 200)
+        self.assertNotIn(b"People make the project", member_dashboard.data)
+        self.assertEqual(member_client.post(
+            "/team/members",
+            data={"full_name": "Unauthorized", "prn": "UNAUTHORIZED002"},
+        ).status_code, 403)
+        with self.app.app_context():
+            self.assertEqual(TeamMember.query.count(), 1)
+            self.assertEqual(TeamMemberChangeRequest.query.count(), 0)
+
+    def test_admin_approval_required_for_staff_roster_changes(self):
+        with self.app.app_context():
+            team = Team.query.filter_by(team_code="FT_01").one()
+            coordinator = User(
+                username="roster_coordinator",
+                role="coordinator",
+                display_name="Roster Coordinator",
+            )
+            coordinator.set_password("CoordinatorPassword123!")
+            db.session.add(coordinator)
+            db.session.flush()
+            db.session.add(CoordinatorTeamAssignment(
+                coordinator_id=coordinator.id,
+                team_id=team.id,
+            ))
+            db.session.commit()
+            team_id = team.id
+
+        self.assertEqual(self.login("roster_coordinator", "CoordinatorPassword123!").status_code, 302)
+        request_response = self.client.post(
             "/team/members",
             data={
+                "team_id": team_id,
                 "full_name": "Asha Student",
                 "prn": "PRN/2026/001",
                 "roll_number": "12",
@@ -2228,135 +2292,178 @@ class CoreWorkflowTests(unittest.TestCase):
                 "phone": "9000000000",
             },
         )
-        self.assertEqual(response.status_code, 200)
-        self.assertIn(b"Member registered", response.data)
-        self.assertIn(b'name="phase_team_assignment_id"', response.data)
+        self.assertEqual(request_response.status_code, 302)
         with self.app.app_context():
-            member = TeamMember.query.filter_by(prn="PRN/2026/001").one()
-            self.assertEqual(member.department, "Computer Science and Engineering")
-            self.assertEqual(member.year, "FY")
-            self.assertEqual(member.division, "A")
-            self.assertEqual(member.user.role, "team_member")
-            self.assertEqual(member.user.team_id, member.team_id)
-            self.assertEqual(member.user.email, "asha@example.edu")
-            self.assertEqual(member.user.phone, "9000000000")
-            self.assertEqual(member.user.prn, member.prn)
-            self.assertEqual(member.user.roll_number, member.roll_number)
-            self.assertEqual(member.user.department, member.department)
-            self.assertIn(member.user.username.encode(), response.data)
-            self.assertIn(b"Password:", response.data)
-            member_user_id = member.user_id
-            member_record_id = member.id
-        denied_contact_update = self.client.post(
-            f"/admin/users/{member_user_id}/contact",
-            data={"email": "unauthorized@example.edu", "phone": "9000000001"},
-        )
-        self.assertEqual(denied_contact_update.status_code, 403)
+            change_request = TeamMemberChangeRequest.query.one()
+            self.assertEqual(change_request.status, "Pending")
+            self.assertIsNone(TeamMember.query.filter_by(prn="PRN/2026/001").first())
+            request_id = change_request.id
+
         admin_client = self.app.test_client()
         self.assertEqual(admin_client.post("/login", data={
             "username": "admin",
             "password": "Admin@12345!",
             "role": "admin",
         }).status_code, 302)
-        admin_users_page = admin_client.get("/admin/users")
-        self.assertEqual(admin_users_page.status_code, 200)
-        self.assertIn(b"Edit contact", admin_users_page.data)
-        contact_response = admin_client.post(
-            f"/admin/users/{member_user_id}/contact",
-            data={"email": "new-asha@example.edu", "phone": "+91 9000000000"},
-        )
-        self.assertEqual(contact_response.status_code, 302)
-        with self.app.app_context():
-            member = db.session.get(TeamMember, member_record_id)
-            self.assertEqual(member.user.email, "new-asha@example.edu")
-            self.assertEqual(member.user.phone, "+91 9000000000")
-            self.assertEqual(member.email, "new-asha@example.edu")
-            self.assertEqual(member.phone, "+91 9000000000")
-        markup = response.data.decode()
-        username = re.search(r"Username:\s*<code>([^<]+)", markup).group(1)
-        password = re.search(r"Password:\s*<code>([^<]+)", markup).group(1)
-        member_client = self.app.test_client()
-        self.assertEqual(
-            member_client.post(
-                "/login",
-                data={
-                    "username": username,
-                    "password": password,
-                    "role": "team_member",
-                },
-            ).status_code,
-            302,
-        )
-        member_dashboard = member_client.get("/member")
-        self.assertEqual(member_dashboard.status_code, 200)
-        self.assertIn(b"People make the project", member_dashboard.data)
-        self.assertIn(b"Computer Science and Engineering", member_dashboard.data)
-        self.assertIn(b'<option value="FY">FY</option>', member_dashboard.data)
-        self.assertNotIn(b'name="phase_team_assignment_id"', member_dashboard.data)
-        member_registration = member_client.post(
-            "/team/members",
+        approved = admin_client.post(
+            f"/admin/team-member-requests/{request_id}",
             data={
-                "full_name": "Member Registered Student",
-                "prn": "PRN/2026/003",
+                "decision": "approve",
+                "username": "admin_assigned_student",
+                "password": "TemporaryPass123!",
+            },
+        )
+        self.assertEqual(approved.status_code, 302)
+        with self.app.app_context():
+            member = TeamMember.query.filter_by(prn="PRN/2026/001").one()
+            self.assertEqual(member.user.username, "admin_assigned_student")
+            self.assertNotEqual(member.user.username, member.prn)
+            member_id = member.id
+            member_user_id = member.user_id
+            self.assertEqual(member.user.role, "team_member")
+            self.assertEqual(member.user.team_id, team_id)
+
+        coordinator_client = self.app.test_client()
+        self.assertEqual(coordinator_client.post("/login", data={
+            "username": "roster_coordinator",
+            "password": "CoordinatorPassword123!",
+            "role": "coordinator",
+        }).status_code, 302)
+        edit_response = coordinator_client.post(
+            f"/team/members/{member_id}",
+            data={
+                "full_name": "Asha Updated",
+                "prn": "PRN/2026/001",
                 "roll_number": "13",
                 "department": "Computer Science and Engineering",
                 "year": "SY",
                 "division": "B",
-                "email": "member-registered@example.edu",
-                "phone": "9000000002",
+                "email": "asha-updated@example.edu",
+                "phone": "9000000001",
             },
         )
-        self.assertEqual(member_registration.status_code, 302)
-        member_credentials_page = member_client.get("/member")
-        self.assertIn(b"Member registered.", member_credentials_page.data)
+        self.assertEqual(edit_response.status_code, 302)
+        with self.app.app_context():
+            change_request = TeamMemberChangeRequest.query.filter_by(
+                action="update"
+            ).one()
+            self.assertEqual(change_request.status, "Pending")
+            self.assertEqual(db.session.get(TeamMember, member_id).full_name, "Asha Student")
+            edit_request_id = change_request.id
 
-        leader_edit = self.client.post(
-            f"/team/members/{member_record_id}",
-            data={
-                "full_name": "Leader Edited Student",
-                "prn": "PRN/2026/002",
-                "roll_number": "13",
-                "department": "Computer Science and Engineering",
-                "year": "TY",
-                "division": "C",
-                "email": "leader-edited@example.edu",
-                "phone": "9000000004",
-            },
+        admin_client.post(
+            f"/admin/team-member-requests/{edit_request_id}",
+            data={"decision": "approve"},
         )
-        self.assertEqual(leader_edit.status_code, 302)
         with self.app.app_context():
-            edited_member = db.session.get(TeamMember, member_record_id)
-            self.assertEqual(edited_member.full_name, "Leader Edited Student")
-            self.assertEqual(edited_member.email, "leader-edited@example.edu")
-            self.assertEqual(edited_member.year, "TY")
-            self.assertEqual(edited_member.division, "C")
+            member = db.session.get(TeamMember, member_id)
+            self.assertEqual(member.full_name, "Asha Updated")
+            self.assertEqual(member.year, "SY")
+            self.assertEqual(member.user.email, "asha-updated@example.edu")
 
-        for invalid_fields in (
-            {"year": "2026", "division": "A"},
-            {"year": "FY", "division": "D"},
-        ):
-            invalid_registration = self.client.post(
-                "/team/members",
-                data={
-                    "full_name": "Invalid Choice Student",
-                    "prn": "INVALIDCHOICE001",
-                    "department": "Computer Science and Engineering",
-                    **invalid_fields,
-                },
-            )
-            self.assertEqual(invalid_registration.status_code, 302)
-        with self.app.app_context():
-            self.assertIsNone(
-                TeamMember.query.filter_by(prn="INVALIDCHOICE001").first()
-            )
-
-        duplicate = self.client.post(
-            "/team/members",
-            data={"full_name": "Another student", "prn": "prn/2026/001"},
+        coordinator_client.post(
+            f"/team/members/{member_id}",
+            data={"action": "remove"},
         )
-        self.assertEqual(duplicate.status_code, 302)
         with self.app.app_context():
-            self.assertEqual(TeamMember.query.count(), 2)
+            removal_request_id = TeamMemberChangeRequest.query.filter_by(
+                action="remove"
+            ).one().id
+            self.assertTrue(db.session.get(TeamMember, member_id).active)
+        admin_client.post(
+            f"/admin/team-member-requests/{removal_request_id}",
+            data={"decision": "approve"},
+        )
+        with self.app.app_context():
+            member = db.session.get(TeamMember, member_id)
+            self.assertFalse(member.active)
+            self.assertFalse(db.session.get(User, member_user_id).active)
+            self.assertEqual(len(member.team.members), 0)
+
+    def test_member_can_update_prn_without_changing_admin_assigned_username(self):
+        with self.app.app_context():
+            team = Team.query.filter_by(team_code="FT_01").one()
+            member_user = User(
+                username="admin_assigned_username",
+                role="team_member",
+                team_id=team.id,
+                display_name="PRN Owner",
+                prn="OLDPRN001",
+            )
+            member_user.set_password("MemberPassword123!")
+            db.session.add(member_user)
+            db.session.flush()
+            member = TeamMember(
+                team_id=team.id,
+                full_name="PRN Owner",
+                prn="OLDPRN001",
+                department="Computer Science and Engineering",
+                year="FY",
+                division="A",
+                user=member_user,
+            )
+            db.session.add(member)
+            db.session.commit()
+            member_id = member.id
+            user_id = member_user.id
+
+        member_client = self.app.test_client()
+        self.assertEqual(member_client.post("/login", data={
+            "username": "admin_assigned_username",
+            "password": "MemberPassword123!",
+            "role": "team_member",
+        }).status_code, 302)
+        dashboard = member_client.get("/member")
+        self.assertIn(b'name="prn"', dashboard.data)
+        self.assertEqual(member_client.post("/member/profile", data={
+            "prn": "NEWPRN001",
+            "full_name": "PRN Owner",
+            "roll_number": "",
+            "department": "Computer Science and Engineering",
+            "year": "FY",
+            "division": "A",
+            "email": "",
+            "phone": "",
+        }).status_code, 302)
+        with self.app.app_context():
+            user = db.session.get(User, user_id)
+            member = db.session.get(TeamMember, member_id)
+            self.assertEqual(user.username, "admin_assigned_username")
+            self.assertEqual(user.prn, "NEWPRN001")
+            self.assertEqual(member.prn, "NEWPRN001")
+
+    def test_admin_delete_member_removes_roster_entry_and_disables_login(self):
+        with self.app.app_context():
+            team = Team.query.filter_by(team_code="FT_01").one()
+            member_user = User(
+                username="roster_delete_member",
+                role="team_member",
+                team_id=team.id,
+                display_name="Roster Delete Member",
+            )
+            member_user.set_password("MemberPassword123!")
+            member = TeamMember(
+                team_id=team.id,
+                full_name="Roster Delete Member",
+                prn="ROSTERDELETE001",
+                user=member_user,
+            )
+            db.session.add(member)
+            db.session.commit()
+            member_id = member.id
+            member_user_id = member_user.id
+
+        self.assertEqual(self.login("admin", "Admin@12345!").status_code, 302)
+        teams_page = self.client.get("/admin/teams")
+        self.assertIn(b"Delete member", teams_page.data)
+        self.assertEqual(self.client.post(
+            f"/admin/team-members/{member_id}/remove"
+        ).status_code, 302)
+        with self.app.app_context():
+            member = db.session.get(TeamMember, member_id)
+            self.assertFalse(member.active)
+            self.assertNotIn(member, member.team.members)
+            self.assertFalse(db.session.get(User, member_user_id).active)
 
     def test_admin_can_create_team_leader_and_member_for_selected_team(self):
         self.assertEqual(self.login("admin", "Admin@12345!").status_code, 302)
@@ -3537,7 +3644,7 @@ class CoreWorkflowTests(unittest.TestCase):
         coordinator_view = self.client.get("/role/Coordinator")
         self.assertIn(b"Assigned Project One", coordinator_view.data)
         self.assertNotIn(b"Private Project Two", coordinator_view.data)
-        self.assertIn(b"People make the project", coordinator_view.data)
+        self.assertIn(b"Request a member addition", coordinator_view.data)
         self.assertIn(b"Computer Science and Engineering", coordinator_view.data)
         self.assertIn(b'<option value="FY">FY</option>', coordinator_view.data)
         self.assertNotIn(b'name="phase_team_assignment_id"', coordinator_view.data)
@@ -3557,12 +3664,30 @@ class CoreWorkflowTests(unittest.TestCase):
             },
         )
         self.assertEqual(coordinator_registration.status_code, 302)
-        coordinator_credentials_page = self.client.get("/role/Coordinator")
-        self.assertIn(b"Member registered.", coordinator_credentials_page.data)
+        coordinator_request_page = self.client.get("/role/Coordinator")
+        self.assertIn(b"Member addition request sent", coordinator_request_page.data)
         with self.app.app_context():
-            coordinator_member = TeamMember.query.filter_by(
-                prn="COORD/2026/001"
+            change_request = TeamMemberChangeRequest.query.filter_by(
+                action="add", prn="COORD/2026/001"
             ).one()
+            self.assertIsNone(TeamMember.query.filter_by(prn="COORD/2026/001").first())
+            request_id = change_request.id
+        admin_client = self.app.test_client()
+        self.assertEqual(admin_client.post("/login", data={
+            "username": "admin",
+            "password": "Admin@12345!",
+            "role": "admin",
+        }).status_code, 302)
+        self.assertEqual(admin_client.post(
+            f"/admin/team-member-requests/{request_id}",
+            data={
+                "decision": "approve",
+                "username": "coordinator_added_member",
+                "password": "TemporaryPass123!",
+            },
+        ).status_code, 302)
+        with self.app.app_context():
+            coordinator_member = TeamMember.query.filter_by(prn="COORD/2026/001").one()
             coordinator_member_id = coordinator_member.id
         coordinator_edit = self.client.post(
             f"/team/members/{coordinator_member_id}",
@@ -3578,6 +3703,20 @@ class CoreWorkflowTests(unittest.TestCase):
             },
         )
         self.assertEqual(coordinator_edit.status_code, 302)
+        with self.app.app_context():
+            edit_request = TeamMemberChangeRequest.query.filter_by(
+                action="update", member_id=coordinator_member_id
+            ).one()
+            self.assertEqual(edit_request.status, "Pending")
+            self.assertEqual(
+                db.session.get(TeamMember, coordinator_member_id).full_name,
+                "Coordinator Registered Student",
+            )
+            edit_request_id = edit_request.id
+        self.assertEqual(admin_client.post(
+            f"/admin/team-member-requests/{edit_request_id}",
+            data={"decision": "approve"},
+        ).status_code, 302)
         with self.app.app_context():
             edited_member = db.session.get(TeamMember, coordinator_member_id)
             self.assertEqual(edited_member.full_name, "Coordinator Edited Student")
@@ -6065,6 +6204,50 @@ class CoreWorkflowTests(unittest.TestCase):
             self.assertIsNone(db.session.get(User, account_id))
             self.assertIsNone(db.session.get(Announcement, announcement_id))
 
+    def test_deleting_member_account_preserves_inactive_roster_history(self):
+        with self.app.app_context():
+            team = Team.query.filter_by(team_code="FT_01").one()
+            admin = User.query.filter_by(role="admin").one()
+            member_user = User(
+                username="member_to_delete",
+                role="team_member",
+                team_id=team.id,
+                display_name="Member To Delete",
+            )
+            member_user.set_password("MemberPassword123!")
+            db.session.add(member_user)
+            db.session.flush()
+            member = TeamMember(
+                team_id=team.id,
+                full_name="Member To Delete",
+                prn="DELETE001",
+                user=member_user,
+            )
+            db.session.add(member)
+            db.session.flush()
+            attendance = Attendance(
+                member_id=member.id,
+                event_date=datetime(2026, 3, 11).date(),
+                status="present",
+                marked_by=admin.id,
+            )
+            db.session.add(attendance)
+            db.session.commit()
+            member_user_id = member_user.id
+            member_id = member.id
+            attendance_id = attendance.id
+
+        self.assertEqual(self.login("admin", "Admin@12345!").status_code, 302)
+        response = self.client.post(f"/admin/users/{member_user_id}/delete")
+        self.assertEqual(response.status_code, 302)
+        with self.app.app_context():
+            self.assertIsNone(db.session.get(User, member_user_id))
+            member = db.session.get(TeamMember, member_id)
+            self.assertFalse(member.active)
+            self.assertIsNone(member.user_id)
+            self.assertIsNotNone(db.session.get(Attendance, attendance_id))
+            self.assertNotIn(member, member.team.members)
+
     def test_admin_announcement_sends_in_app_notification_to_active_users(self):
         with self.app.app_context():
             team = Team.query.filter_by(team_code="FT_01").one()
@@ -6587,6 +6770,19 @@ class CoreWorkflowTests(unittest.TestCase):
                 self.assertIn(b"Computer Science and Engineering", profile_page.data)
                 self.assertIn(b'<option value="FY"', profile_page.data)
                 self.assertIn(b'<option value="A"', profile_page.data)
+                missing_prn = client.post("/account/profile", data={
+                    "display_name": f"Updated {role}",
+                    "prn": "",
+                    "roll_number": f"ROLL_{role.upper()}",
+                    "email": f"{role}@example.edu",
+                    "phone": "+1 (555) 010-1234",
+                    "department": "Computer Science and Engineering",
+                    "year": "FY",
+                    "division": "B",
+                })
+                self.assertEqual(missing_prn.status_code, 400)
+            else:
+                self.assertNotIn(b"PRN number", profile_page.data)
             response = client.post("/account/profile", data={
                 "display_name": f"Updated {role}",
                 "prn": f"PROFILE_{role.upper()}",
@@ -6606,6 +6802,7 @@ class CoreWorkflowTests(unittest.TestCase):
                 self.assertEqual(user.email, f"{role}@example.edu")
                 self.assertEqual(user.phone, "+1 (555) 010-1234")
                 self.assertEqual(user.role, role)
+                self.assertEqual(user.username, username)
                 if role in {"team_leader", "team_member"}:
                     self.assertEqual(user.team_id, Team.query.filter_by(team_code="FT_01").one().id)
                 if role == "team_member":
@@ -6633,6 +6830,8 @@ class CoreWorkflowTests(unittest.TestCase):
                     )
                     self.assertEqual(user.academic_year, "FY")
                     self.assertEqual(user.division, "B")
+                elif role in {"mentor", "judge"}:
+                    self.assertFalse(user.prn)
 
     def test_profile_rejects_invalid_contact_details(self):
         with self.app.app_context():

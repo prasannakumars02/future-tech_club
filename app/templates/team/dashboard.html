@@ -1,6 +1,5 @@
 {% extends 'base.html' %}
 {% from 'macros/rich_text.html' import rich_text_editor %}
-{% from 'macros/member_registration.html' import member_registration_form, member_edit_form %}
 {% block content %}
 <section class="hero panel mb-4">
   <div class="hero-content">
@@ -9,13 +8,6 @@
     <p class="mb-0 text-white-50">Your team workspace for people, project details and exhibition submission.</p>
   </div>
 </section>
-{% if new_member_credentials %}
-<div class="credential-card p-3 mb-4" role="status">
-  <strong>Member registered. Share these sign-in details with the member now; the password is shown only once.</strong>
-  <div class="mt-2">Username: <code>{{ new_member_credentials.username }}</code></div>
-  <div>Password: <code>{{ new_member_credentials.password }}</code></div>
-</div>
-{% endif %}
 <div class="dashboard-intro">
   <div><div class="dashboard-kicker">TEAM LEADER DASHBOARD</div><h2>{{ team.name or team.team_code }}</h2><p>{{ team.domain.name if team.domain else 'Choose a domain with your event admin' }}</p></div>
   <span class="badge rounded-pill fs-6 text-bg-{{ 'success' if team.registration_status == 'Approved' else 'secondary' }}">{{ team.registration_status }}</span>
@@ -133,11 +125,6 @@
     </section>
   </div>
   <div class="col-xl-4">
-    <section class="surface-card mb-4">
-      <div class="section-heading mt-0"><div><h3>People make the project</h3><p>Register students with their unique PRN.</p></div></div>
-      {{ member_registration_form(team, team_phase_assignments, 'member', show_phase=true) }}
-      <div class="small muted mt-2">A separate login is created for each member. Share the generated password securely.</div>
-    </section>
     <section class="surface-card">
       <div class="section-heading mt-0"><div><h3>Registered students</h3><p>{{ team.members|length }} in your team</p></div></div>
       {% for member in team.members %}
@@ -146,10 +133,6 @@
         <div class="small muted">{{ member.prn }}{% if member.roll_number %} · Roll {{ member.roll_number }}{% endif %}</div>
         <div class="small muted">{{ member.department }}{% if member.year %} · {{ member.year }}{% endif %}{% if member.division %} · Division {{ member.division }}{% endif %}</div>
         {% if member.email %}<div class="small">{{ member.email }}</div>{% endif %}
-        <details class="mt-2">
-          <summary>Edit member details</summary>
-          {{ member_edit_form(member, 'leader-edit-' ~ member.id) }}
-        </details>
       </div>
       {% else %}<div class="empty-state">Your member list is ready for its first student.</div>{% endfor %}
       <hr>

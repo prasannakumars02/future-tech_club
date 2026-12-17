@@ -27,6 +27,44 @@
   </div>
 </section>
 <section class="surface-card mb-4">
+  <div class="section-heading mt-0">
+    <div><h3>Team member change requests</h3><p>Coordinator and mentor additions, edits, and removals take effect only after admin approval.</p></div>
+    <span class="info-chip">{{ pending_team_member_requests|length }} pending</span>
+  </div>
+  {% for change_request in pending_team_member_requests %}
+  <div class="member-row">
+    <div class="d-flex flex-wrap justify-content-between gap-2">
+      <strong>{{ change_request.team.team_code }} · {{ change_request.action|title }} member</strong>
+      <span class="small muted">Requested by {{ change_request.requester.display_name or change_request.requester.username }} · {{ change_request.created_at.strftime('%d %b %Y, %I:%M %p') }}</span>
+    </div>
+    {% if change_request.action == 'remove' %}
+    <div>{{ change_request.member.full_name if change_request.member else 'Member record unavailable' }}{% if change_request.member %} · PRN {{ change_request.member.prn }}{% endif %}</div>
+    {% else %}
+    <div class="small mt-2"><strong>{{ change_request.full_name }}</strong> · PRN {{ change_request.prn }} · {{ change_request.department }} · {{ change_request.year }} · Division {{ change_request.division }}</div>
+    <div class="small muted">{{ change_request.email or 'No email' }}{% if change_request.phone %} · {{ change_request.phone }}{% endif %}{% if change_request.roll_number %} · Roll {{ change_request.roll_number }}{% endif %}</div>
+    {% endif %}
+    {% if change_request.action == 'add' %}
+    <form method="post" action="{{ url_for('main.review_team_member_change_request', request_id=change_request.id) }}" class="row g-2 align-items-end mt-2">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="decision" value="approve">
+      <div class="col-md-4"><label class="form-label small" for="member-username-{{ change_request.id }}">Admin-assigned username</label><input class="form-control form-control-sm" id="member-username-{{ change_request.id }}" name="username" minlength="3" maxlength="80" required></div>
+      <div class="col-md-4"><label class="form-label small" for="member-password-{{ change_request.id }}">Temporary password</label><input class="form-control form-control-sm" id="member-password-{{ change_request.id }}" name="password" type="password" minlength="4" required></div>
+      <div class="col-md-4 d-flex gap-2"><button class="btn btn-sm btn-success">Approve and add</button></div>
+    </form>
+    {% else %}
+    <form method="post" action="{{ url_for('main.review_team_member_change_request', request_id=change_request.id) }}" class="d-inline">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="decision" value="approve">
+      <button class="btn btn-sm btn-success mt-2">Approve</button>
+    </form>
+    {% endif %}
+    <form method="post" action="{{ url_for('main.review_team_member_change_request', request_id=change_request.id) }}" class="d-inline">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="decision" value="reject">
+      <button class="btn btn-sm btn-outline-danger mt-2">Reject</button>
+    </form>
+  </div>
+  {% else %}<p class="muted mb-0">No roster changes are waiting for approval.</p>{% endfor %}
+</section>
+<section class="surface-card mb-4">
   <div class="section-heading mt-0"><div><h3>Year & phase dashboard</h3><p>Choose a workspace to view its groups, project details, photos, and approved scores.</p></div></div>
   <form method="get" class="row align-items-end g-3 mb-3">
     <div class="col-sm-5"><label class="form-label" for="admin-year">Academic year</label><select class="form-select" id="admin-year" name="year_id">{% for year in academic_years %}<option value="{{ year.id }}" {% if selected_year and selected_year.id == year.id %}selected{% endif %}>{{ year.year }}</option>{% endfor %}</select></div>

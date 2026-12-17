@@ -30,7 +30,7 @@
         {% if current_user.role in ['team_leader','team_member','coordinator'] %}
         <div class="col-md-6">
           <label class="form-label" for="profile-prn">PRN number</label>
-          <input class="form-control" id="profile-prn" name="prn" maxlength="60" value="{{ profile_prn or '' }}">
+          <input class="form-control" id="profile-prn" name="prn" maxlength="60" value="{{ profile_prn or '' }}" required>
         </div>
         <div class="col-md-6">
           <label class="form-label" for="profile-roll-number">Roll number</label>

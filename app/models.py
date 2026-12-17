@@ -280,12 +280,44 @@ class TeamMember(db.Model):
     department = db.Column(db.String(100), default="")
     year = db.Column(db.String(30), default="")
     division = db.Column(db.String(10), default="")
+    active = db.Column(db.Boolean, nullable=False, default=True)
     email = db.Column(db.String(150), default="")
     phone = db.Column(db.String(40), default="")
     attendance_records = db.relationship("Attendance", backref="member", cascade="all, delete-orphan")
     user_id = db.Column(db.Integer, db.ForeignKey("user.id"), unique=True, nullable=True)
-    team = db.relationship("Team", backref="members")
+    team = db.relationship(
+        "Team",
+        backref=db.backref(
+            "members",
+            primaryjoin="and_(Team.id == TeamMember.team_id, TeamMember.active.is_(True))",
+            order_by="TeamMember.id",
+        ),
+    )
     user = db.relationship("User", backref=db.backref("member_record", uselist=False))
+
+
+class TeamMemberChangeRequest(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    team_id = db.Column(db.Integer, db.ForeignKey("team.id"), nullable=False)
+    member_id = db.Column(db.Integer, db.ForeignKey("team_member.id"))
+    requested_by = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False)
+    reviewed_by = db.Column(db.Integer, db.ForeignKey("user.id"))
+    action = db.Column(db.String(20), nullable=False)
+    status = db.Column(db.String(20), nullable=False, default="Pending")
+    full_name = db.Column(db.String(150), default="")
+    prn = db.Column(db.String(60), default="")
+    roll_number = db.Column(db.String(40), default="")
+    department = db.Column(db.String(100), default="")
+    year = db.Column(db.String(30), default="")
+    division = db.Column(db.String(10), default="")
+    email = db.Column(db.String(150), default="")
+    phone = db.Column(db.String(40), default="")
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    reviewed_at = db.Column(db.DateTime)
+    team = db.relationship("Team")
+    member = db.relationship("TeamMember")
+    requester = db.relationship("User", foreign_keys=[requested_by])
+    reviewer = db.relationship("User", foreign_keys=[reviewed_by])
 
 
 class Attendance(db.Model):

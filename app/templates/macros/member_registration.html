@@ -34,7 +34,7 @@
   {% for field,label,placeholder in [('email','Email','student@example.com'),('phone','Mobile number','Mobile number')] %}
   <div class="col-12"><label class="form-label small mb-1" for="{{ id_prefix }}-{{ field }}">{{ label }}</label><input class="form-control" id="{{ id_prefix }}-{{ field }}" name="{{ field }}" placeholder="{{ placeholder }}"></div>
   {% endfor %}
-  <div class="col-12 mt-3"><button class="btn btn-primary w-100">Add team member</button></div>
+  <div class="col-12 mt-3"><button class="btn btn-primary w-100">Submit addition request to admin</button></div>
 </form>
 {% endmacro %}
 
@@ -65,6 +65,6 @@
   {% for field,label,placeholder in [('email','Email','student@example.com'),('phone','Mobile number','Mobile number')] %}
   <div class="col-12"><label class="form-label small mb-1" for="{{ id_prefix }}-{{ field }}">{{ label }}</label><input class="form-control" id="{{ id_prefix }}-{{ field }}" name="{{ field }}" placeholder="{{ placeholder }}" value="{{ member|attr(field) or '' }}"></div>
   {% endfor %}
-  <div class="col-12"><button class="btn btn-primary btn-sm w-100">Save member details</button></div>
+  <div class="col-12"><button class="btn btn-primary btn-sm w-100">Request admin approval for changes</button></div>
 </form>
 {% endmacro %}

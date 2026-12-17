@@ -42,23 +42,24 @@
   <div class="table-responsive"><table class="table align-middle" id="accounts-table"><thead><tr><th>Username</th><th>Full name</th><th>Role</th><th>FT team</th><th>Student details</th><th>Contact</th><th>Status</th><th>Account actions</th><th>Dashboard access</th></tr></thead><tbody>
   {% for user in users %}
   {% set account_member = user.member_record %}
+  {% set has_student_profile = user.role in ['team_leader', 'team_member', 'coordinator'] %}
   {% set account_name = account_member.full_name if account_member else user.display_name %}
-  {% set account_prn = account_member.prn if account_member else user.prn %}
-  {% set account_department = account_member.department if account_member else user.department %}
-  {% set account_year = account_member.year if account_member else user.academic_year %}
-  {% set account_division = account_member.division if account_member else user.division %}
+  {% set account_prn = (account_member.prn if account_member else user.prn) if has_student_profile else '' %}
+  {% set account_department = (account_member.department if account_member else user.department) if has_student_profile else '' %}
+  {% set account_year = (account_member.year if account_member else user.academic_year) if has_student_profile else '' %}
+  {% set account_division = (account_member.division if account_member else user.division) if has_student_profile else '' %}
   {% set assigned_teams = assigned_team_labels.get(user.id, [])|join(', ') if user.role in ['mentor', 'coordinator'] else team_labels.get(user.team_id, '—') %}
   <tr data-account-row data-account-search="{{ user.username }} {{ account_name }} {{ user.role|replace('_',' ') }} {{ assigned_teams }} {{ user.email }} {{ user.phone }} {{ account_prn }} {{ account_department }} {{ account_year }} {{ account_division }}">
     <td>{{ user.username }}</td><td>{{ account_name or '—' }}</td><td>{{ user.role|replace('_',' ')|title }}</td><td>{{ assigned_teams or 'Not assigned' }}</td>
-    <td><div><strong>PRN:</strong> {{ account_prn or '—' }}</div><div class="small">{{ account_department or '—' }}</div><div class="small muted">{% if account_year %}{{ account_year }}{% else %}Year —{% endif %}{% if account_division %} · Division {{ account_division }}{% else %} · Division —{% endif %}</div></td>
+    <td>{% if has_student_profile %}<div><strong>PRN:</strong> {{ account_prn or '—' }}</div><div class="small">{{ account_department or '—' }}</div><div class="small muted">{% if account_year %}{{ account_year }}{% else %}Year —{% endif %}{% if account_division %} · Division {{ account_division }}{% else %} · Division —{% endif %}</div>{% else %}<span class="muted">—</span>{% endif %}</td>
     <td><div class="small">{{ user.email or 'No email' }}</div><div class="small muted">{{ user.phone or 'No phone' }}</div><details class="mt-1"><summary class="btn btn-sm btn-outline-primary">Edit contact</summary><form method="post" action="{{ url_for('main.update_user_contact', user_id=user.id) }}" class="mt-2"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><label class="form-label small" for="user-email-{{ user.id }}">Email</label><input class="form-control form-control-sm mb-2" type="email" id="user-email-{{ user.id }}" name="email" maxlength="150" value="{{ user.email or '' }}"><label class="form-label small" for="user-phone-{{ user.id }}">Phone</label><input class="form-control form-control-sm mb-2" type="tel" id="user-phone-{{ user.id }}" name="phone" maxlength="40" value="{{ user.phone or '' }}"><button class="btn btn-sm btn-primary">Save contact</button></form></details></td>
     <td>{{ 'Active' if user.active else 'Inactive' }}</td>
     <td><form method="post" action="{{ url_for('main.toggle_user', user_id=user.id) }}" class="d-inline"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-sm btn-outline-secondary" {% if user.id == current_user.id %}disabled title="Use a different administrator account to deactivate this account"{% endif %}>{{ 'Deactivate' if user.active else 'Activate' }}</button></form>
       <details class="d-inline-block ms-1"><summary class="btn btn-sm btn-outline-warning">Reset password</summary><form method="post" action="{{ url_for('main.reset_user_password', user_id=user.id) }}" class="mt-2"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input class="form-control form-control-sm mb-1" type="password" name="password" minlength="4" placeholder="New password (minimum 4)" required><button class="btn btn-sm btn-warning">Reset</button></form></details>
       {% if user.id != current_user.id %}
-      <form method="post" action="{{ url_for('main.delete_user', user_id=user.id) }}" class="d-inline" onsubmit="return confirm('Delete {{ user.username }}? This cannot be undone. Accounts with evaluation or attendance history must be deactivated instead.');">
+      <form method="post" action="{{ url_for('main.delete_user', user_id=user.id) }}" class="d-inline" onsubmit="return confirm('Delete account {{ user.username }}? If linked records must be retained, the account will be deactivated instead.');">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <button class="btn btn-sm btn-outline-danger ms-1">Delete</button>
+        <button class="btn btn-sm btn-outline-danger ms-1">Delete account</button>
       </form>
       {% endif %}
     </td>

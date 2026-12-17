@@ -5,14 +5,7 @@
 {% if current_user.role == 'team_member' %}
 <section class="hero panel mb-4"><div class="hero-content"><div class="hero-kicker">STUDENT PORTAL</div><h1>Your contribution is part of the story.</h1><p class="mb-0 text-white-50">Your team, project and exhibition updates in one place.</p></div></section>
 <div class="dashboard-intro"><div><div class="dashboard-kicker">MY TEAM · {{ team.team_code }}</div><h2>{{ team.name or team.team_code }}</h2><p>{{ team.project_title or 'Project details are being prepared' }}</p></div><span class="badge rounded-pill text-bg-secondary">{{ team.registration_status }}</span></div>
-{% if new_member_credentials|default(false) %}
-<div class="alert alert-success"><strong>Member registered.</strong><div class="mt-2">Username: <code>{{ new_member_credentials.username }}</code></div><div>Password: <code>{{ new_member_credentials.password }}</code></div></div>
-{% endif %}
 <div class="mb-4"><a class="btn btn-primary" href="{{ url_for('main.team_workspace', team_id=team.id) }}">My tasks &amp; team chat</a> <a class="btn btn-outline-primary" href="{{ url_for('main.phase_projects') }}">Year/phase project work</a></div>
-<section class="surface-card mb-4">
-  <div class="section-heading mt-0"><div><h3>People make the project</h3><p>Register students with their unique PRN.</p></div></div>
-  {{ member_registration_form(team, phase_assignments_by_team.get(team.id, []), 'member-registration', show_phase=false) }}
-</section>
 {% for assignment in phase_assignments_by_team.get(team.id, []) %}
 {% set phase_read_only = assignment.phase.completed or not assignment.phase.academic_year.active %}
 <section class="surface-card mb-3">
@@ -73,6 +66,7 @@
     {% for field,label in [('full_name','Full name'),('roll_number','Roll number')] %}
     <div class="col-12"><label class="form-label small mb-1" for="profile_{{ field }}">{{ label }}</label><input class="form-control" id="profile_{{ field }}" name="{{ field }}" value="{{ member|attr(field) or '' }}" {% if field == 'full_name' %}required{% endif %}></div>
     {% endfor %}
+    <div class="col-12"><label class="form-label small mb-1" for="profile_prn">PRN number</label><input class="form-control" id="profile_prn" name="prn" maxlength="60" value="{{ member.prn or '' }}" required></div>
     <div class="col-12"><label class="form-label small mb-1" for="profile_department">Department</label><select class="form-select" id="profile_department" name="department" required><option value="Computer Science and Engineering" selected>Computer Science and Engineering</option></select></div>
     <div class="col-12"><label class="form-label small mb-1" for="profile_year">Year</label><select class="form-select" id="profile_year" name="year" required><option value="">Select year</option>{% for year_choice in ['FY','SY','TY','B-Tech'] %}<option value="{{ year_choice }}" {% if member.year == year_choice %}selected{% endif %}>{{ year_choice }}</option>{% endfor %}</select></div>
     <div class="col-12"><label class="form-label small mb-1" for="profile_division">Division</label><select class="form-select" id="profile_division" name="division" required><option value="">Select division</option>{% for division_choice in ['A','B','C'] %}<option value="{{ division_choice }}" {% if member.division == division_choice %}selected{% endif %}>{{ division_choice }}</option>{% endfor %}</select></div>
@@ -103,8 +97,13 @@
 {% else %}
 <section class="hero panel mb-4"><div class="hero-content"><div class="hero-kicker">ASSIGNED TEAM WORKSPACE</div><h1>Every project, moving forward.</h1><p class="mb-0 text-white-50">View the teams, students, project information and submitted presentations assigned to you.</p></div></section>
 <div class="dashboard-intro"><div><div class="dashboard-kicker">{{ current_user.role|upper }} DASHBOARD</div><h2>{{ current_user.display_name or heading }}</h2><p>Your view only includes the teams and domains assigned by the event admin.</p></div></div>
-{% if new_member_credentials|default(false) %}
-<div class="alert alert-success"><strong>Member registered.</strong><div class="mt-2">Username: <code>{{ new_member_credentials.username }}</code></div><div>Password: <code>{{ new_member_credentials.password }}</code></div></div>
+{% if roster_change_requests %}
+<section class="surface-card mb-4">
+  <div class="section-heading mt-0"><div><h3>My roster change requests</h3><p>Changes appear on the roster only after admin approval.</p></div></div>
+  {% for change_request in roster_change_requests %}
+  <div class="member-row d-flex flex-wrap justify-content-between gap-2"><span><strong>{{ change_request.team.team_code }}</strong> · {{ change_request.action|title }}{% if change_request.member %} · {{ change_request.member.full_name }}{% elif change_request.full_name %} · {{ change_request.full_name }}{% endif %}</span><span class="badge text-bg-{{ 'success' if change_request.status == 'Approved' else 'danger' if change_request.status == 'Rejected' else 'warning' }}">{{ change_request.status }}</span></div>
+  {% endfor %}
+</section>
 {% endif %}
 <div class="row g-3 mb-4">
   <div class="col-6 col-lg-3"><div class="stat"><h2>{{ team_count }}</h2><div class="stat-label">Assigned teams</div></div></div>
@@ -160,10 +159,10 @@
   {% for team in teams %}
   <div class="col-12"><article class="team-card" id="assigned-team-{{ team.id }}">
     <div class="team-card-top"><div><div class="team-code"><a href="{{ url_for('main.team_details', team_id=team.id) }}">{{ team.team_code }}</a> · {{ team.domain.name if team.domain else 'Domain pending' }}</div><h4>{{ team.project_title or team.name }}</h4><div class="muted">{{ team.leader_name or team.name }}{% if team.department %} · {{ team.department }}{% endif %}</div></div><span class="badge rounded-pill text-bg-{{ 'success' if team.registration_status == 'Approved' else 'secondary' }}">{{ team.registration_status }}</span></div>
-    {% if current_user.role == 'coordinator' %}
+    {% if current_user.role in ['coordinator', 'mentor'] %}
     <section class="surface-card mt-3">
-      <div class="section-heading mt-0"><div><h3>People make the project</h3><p>Register students for {{ team.team_code }}.</p></div></div>
-      {{ member_registration_form(team, phase_assignments_by_team.get(team.id, []), 'coordinator-member-' ~ team.id, true, false) }}
+      <div class="section-heading mt-0"><div><h3>Request a member addition</h3><p>An admin will review this request for {{ team.team_code }}.</p></div></div>
+      {{ member_registration_form(team, phase_assignments_by_team.get(team.id, []), 'staff-member-' ~ team.id, true, false) }}
     </section>
     {% endif %}
     {% set admin_score = admin_scores.get(team.id) %}
@@ -202,7 +201,7 @@
         <div class="small muted mt-2">Technologies</div><div class="project-copy">{{ (team.technologies or '—')|rich_text }}</div>
       </div>
       <div class="col-lg-5"><div class="small muted mb-2">TEAM MEMBERS · {{ team.members|length }}</div>
-        {% for member in team.members %}<div class="member-row"><div class="member-name">{{ member.full_name }}</div><div class="small muted">{{ member.prn }}{% if member.roll_number %} · {{ member.roll_number }}{% endif %}</div><div class="small">{{ member.email }}{% if member.phone %} · {{ member.phone }}{% endif %}</div><div class="small muted">{{ member.department }}{% if member.year %} · {{ member.year }}{% endif %}{% if member.division %} · Division {{ member.division }}{% endif %}</div>{% if current_user.role == 'coordinator' %}<details class="mt-2"><summary>Edit member details</summary>{{ member_edit_form(member, 'coordinator-edit-' ~ member.id) }}</details>{% endif %}</div>{% else %}<div class="muted small">No members registered yet.</div>{% endfor %}
+        {% for member in team.members %}<div class="member-row"><div class="member-name">{{ member.full_name }}</div><div class="small muted">{{ member.prn }}{% if member.roll_number %} · {{ member.roll_number }}{% endif %}</div><div class="small">{{ member.email }}{% if member.phone %} · {{ member.phone }}{% endif %}</div><div class="small muted">{{ member.department }}{% if member.year %} · {{ member.year }}{% endif %}{% if member.division %} · Division {{ member.division }}{% endif %}</div>{% if current_user.role in ['coordinator', 'mentor'] %}<details class="mt-2"><summary>Request member detail changes</summary>{{ member_edit_form(member, 'staff-edit-' ~ member.id) }}<form method="post" action="{{ url_for('main.update_registered_team_member', member_id=member.id) }}" class="mt-2"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="remove"><button class="btn btn-sm btn-outline-danger">Request removal</button></form></details>{% endif %}</div>{% else %}<div class="muted small">No members registered yet.</div>{% endfor %}
       </div>
     </div>
     <div class="d-flex flex-wrap align-items-center gap-2 mt-3 pt-3 border-top">

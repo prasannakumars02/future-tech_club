@@ -64,6 +64,7 @@ def ensure_member_schema():
         "department": "VARCHAR(100) NOT NULL DEFAULT ''",
         "year": "VARCHAR(30) NOT NULL DEFAULT ''",
         "division": "VARCHAR(10) NOT NULL DEFAULT ''",
+        "active": "BOOLEAN NOT NULL DEFAULT TRUE",
         "user_id": "INTEGER REFERENCES user(id)",
     }
     for column, definition in additions.items():
