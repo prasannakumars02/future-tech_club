@@ -5283,13 +5283,27 @@ def admin_users():
     teams = Team.query.order_by(Team.team_code).all()
     team_labels = {team.id: team.team_code for team in teams}
     assigned_team_labels = {}
+    assigned_team_ids = {}
     for assignment in MentorTeamAssignment.query.all():
         assigned_team_labels.setdefault(assignment.mentor_id, []).append(
             team_labels[assignment.team_id]
         )
+        assigned_team_ids.setdefault(assignment.mentor_id, set()).add(
+            assignment.team_id
+        )
     for assignment in CoordinatorTeamAssignment.query.all():
         assigned_team_labels.setdefault(assignment.coordinator_id, []).append(
             team_labels[assignment.team_id]
+        )
+        assigned_team_ids.setdefault(assignment.coordinator_id, set()).add(
+            assignment.team_id
+        )
+    for assignment in JudgeAssignment.query.all():
+        assigned_team_labels.setdefault(assignment.judge_id, []).append(
+            team_labels[assignment.team_id]
+        )
+        assigned_team_ids.setdefault(assignment.judge_id, set()).add(
+            assignment.team_id
         )
     return render_template(
         "admin/users.html",
@@ -5297,6 +5311,7 @@ def admin_users():
         teams=teams,
         team_labels=team_labels,
         assigned_team_labels=assigned_team_labels,
+        assigned_team_ids=assigned_team_ids,
     )
 
 
@@ -5324,6 +5339,327 @@ def update_user_contact(user_id):
     log("Updated user contact details", user.username)
     db.session.commit()
     flash(f"Contact details updated for {user.username}.", "success")
+    return redirect(url_for("main.admin_users"))
+
+
+@main.route("/admin/users/<int:user_id>/profile", methods=["POST"])
+@roles_required("admin")
+def update_admin_user_profile(user_id):
+    user = db.get_or_404(User, user_id)
+    username = request.form.get("username", "").strip()
+    display_name = request.form.get("display_name", "").strip()
+    role = request.form.get("role", "")
+    email = request.form.get("email", "").strip()
+    phone = request.form.get("phone", "").strip()
+    prn = request.form.get("prn", "").strip().upper()
+    roll_number = request.form.get("roll_number", "").strip()
+    department = request.form.get("department", "").strip()
+    academic_year = request.form.get("year", "").strip()
+    division = request.form.get("division", "").strip()
+    member = user.member_record
+    old_role = user.role
+    old_team_id = user.team_id
+
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{3,80}", username):
+        flash("Username must be 3–80 letters, numbers, dots, underscores or hyphens.", "danger")
+        return redirect(url_for("main.admin_users"))
+    if User.query.filter(
+        db.func.lower(User.username) == username.lower(),
+        User.id != user.id,
+    ).first():
+        flash("That username is already assigned to another account.", "danger")
+        return redirect(url_for("main.admin_users"))
+    if role not in USER_ROLES:
+        abort(400, description="Invalid account role.")
+    if not display_name or len(display_name) > 150:
+        flash("Enter a full name of at most 150 characters.", "danger")
+        return redirect(url_for("main.admin_users"))
+    if len(email) > 150 or (
+        email and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email)
+    ):
+        flash("Enter a valid email address of at most 150 characters.", "danger")
+        return redirect(url_for("main.admin_users"))
+    if len(phone) > 40 or (
+        phone and not re.fullmatch(r"[0-9+().\-\s]+", phone)
+    ):
+        flash("Enter a valid phone number of at most 40 characters.", "danger")
+        return redirect(url_for("main.admin_users"))
+    if len(roll_number) > 40:
+        flash("Roll number must be at most 40 characters.", "danger")
+        return redirect(url_for("main.admin_users"))
+    if role == "team_member":
+        if not re.fullmatch(r"[A-Z0-9_/-]{3,60}", prn):
+            flash("Enter a valid PRN for the team member.", "danger")
+            return redirect(url_for("main.admin_users"))
+        if department != "Computer Science and Engineering":
+            flash("Select a valid department for the team member.", "danger")
+            return redirect(url_for("main.admin_users"))
+        if academic_year not in {"FY", "SY", "TY", "B-Tech"}:
+            flash("Select a valid year for the team member.", "danger")
+            return redirect(url_for("main.admin_users"))
+        if division not in {"A", "B", "C"}:
+            flash("Select a valid division for the team member.", "danger")
+            return redirect(url_for("main.admin_users"))
+    elif role in {"team_leader", "coordinator"}:
+        if prn and not re.fullmatch(r"[A-Z0-9_/-]{3,60}", prn):
+            flash("PRN must contain 3–60 letters, numbers, underscores, slashes or hyphens.", "danger")
+            return redirect(url_for("main.admin_users"))
+        if department and department != "Computer Science and Engineering":
+            flash("Select a valid department.", "danger")
+            return redirect(url_for("main.admin_users"))
+        if academic_year and academic_year not in {"FY", "SY", "TY", "B-Tech"}:
+            flash("Select a valid year.", "danger")
+            return redirect(url_for("main.admin_users"))
+        if division and division not in {"A", "B", "C"}:
+            flash("Select a valid division.", "danger")
+            return redirect(url_for("main.admin_users"))
+
+    team_ids = set()
+    if role in {"team_leader", "team_member"}:
+        try:
+            team_id = int(request.form.get("team_id", ""))
+        except ValueError:
+            team_id = None
+        if not team_id or db.session.get(Team, team_id) is None:
+            flash("Select a valid FT team.", "danger")
+            return redirect(url_for("main.admin_users"))
+        team_ids = {team_id}
+    elif role in {"mentor", "coordinator", "judge"}:
+        try:
+            team_ids = {int(value) for value in request.form.getlist("team_ids")}
+        except ValueError:
+            abort(400, description="Invalid FT team assignment.")
+        if role in {"mentor", "coordinator"} and not 1 <= len(team_ids) <= 2:
+            flash(
+                "Mentors and coordinators must be assigned to one or two FT teams.",
+                "danger",
+            )
+            return redirect(url_for("main.admin_users"))
+        known_team_ids = {team.id for team in Team.query.all()}
+        if not team_ids.issubset(known_team_ids):
+            abort(400, description="Invalid FT team assignment.")
+
+    new_team_id = next(iter(team_ids)) if role in {"team_leader", "team_member"} else None
+    role_or_assignment_changed = (
+        role != old_role
+        or new_team_id != old_team_id
+        or (
+            role == "mentor"
+            and team_ids
+            != {item.team_id for item in user.mentor_team_assignments}
+        )
+        or (
+            role == "coordinator"
+            and team_ids
+            != {item.team_id for item in user.coordinator_team_assignments}
+        )
+        or (
+            role == "judge"
+            and team_ids
+            != {item.team_id for item in user.judge_assignments}
+        )
+    )
+    if role != old_role and user.id == current_user.id:
+        flash("You cannot change your own administrator role.", "danger")
+        return redirect(url_for("main.admin_users"))
+    if (
+        old_role == "admin"
+        and role != "admin"
+        and User.query.filter_by(role="admin").count() <= 1
+    ):
+        flash("The last administrator account cannot be changed to another role.", "danger")
+        return redirect(url_for("main.admin_users"))
+    if role_or_assignment_changed and published_results():
+        flash("Account roles and team assignments are locked after results are published.", "danger")
+        return redirect(url_for("main.admin_users"))
+
+    if role != old_role:
+        has_completed_phase_roster = (
+            PhaseUserAssignment.query.join(PhaseTeamAssignment)
+            .join(ProjectPhase)
+            .join(AcademicYear)
+            .filter(
+                PhaseUserAssignment.user_id == user.id,
+                db.or_(
+                    ProjectPhase.completed.is_(True),
+                    AcademicYear.active.is_(False),
+                ),
+            )
+            .first()
+        )
+        has_evaluation_history = (
+            Evaluation.query.filter_by(judge_id=user.id).first()
+            or PhaseJudgeEvaluation.query.filter_by(judge_id=user.id).first()
+            or PhaseMentorEvaluation.query.filter(
+                db.or_(
+                    PhaseMentorEvaluation.mentor_id == user.id,
+                    PhaseMentorEvaluation.reviewed_by == user.id,
+                )
+            ).first()
+            or MentorEvaluation.query.filter(
+                db.or_(
+                    MentorEvaluation.mentor_id == user.id,
+                    MentorEvaluation.reviewed_by == user.id,
+                )
+            ).first()
+            or Attendance.query.filter_by(marked_by=user.id).first()
+            or DomainResultPublication.query.filter_by(
+                published_by=user.id
+            ).first()
+        )
+        if has_completed_phase_roster or has_evaluation_history:
+            flash(
+                "This account has completed phase or evaluation history. "
+                "Its role cannot be changed, but other profile fields can still be edited.",
+                "danger",
+            )
+            return redirect(url_for("main.admin_users"))
+    if (
+        member
+        and new_team_id
+        and new_team_id != member.team_id
+        and Attendance.query.filter_by(member_id=member.id).first()
+    ):
+        flash(
+            "This student has attendance history. Their FT team cannot be changed.",
+            "danger",
+        )
+        return redirect(url_for("main.admin_users"))
+
+    duplicate_member_prn = (
+        TeamMember.query.filter(
+            db.func.upper(TeamMember.prn) == prn,
+            TeamMember.id != (member.id if member else -1),
+        ).first()
+        if prn else None
+    )
+    duplicate_user_prn = (
+        User.query.filter(
+            db.func.upper(User.prn) == prn,
+            User.id != user.id,
+        ).first()
+        if prn else None
+    )
+    if duplicate_member_prn or duplicate_user_prn:
+        flash("That PRN is already registered to another account.", "danger")
+        return redirect(url_for("main.admin_users"))
+    if role == "team_leader" and User.query.filter(
+        User.role == "team_leader",
+        User.team_id == new_team_id,
+        User.id != user.id,
+        User.active.is_(True),
+    ).first():
+        flash("That FT team already has an active team leader account.", "danger")
+        return redirect(url_for("main.admin_users"))
+
+    old_leader_team = db.session.get(Team, old_team_id) if old_role == "team_leader" else None
+    if old_leader_team and (
+        role != "team_leader" or new_team_id != old_team_id
+    ) and old_leader_team.leader_name == user.display_name:
+        old_leader_team.leader_name = ""
+
+    user.username = username
+    user.display_name = display_name
+    user.role = role
+    user.email = email
+    user.phone = phone
+    user.team_id = new_team_id
+    if role in {"team_leader", "team_member", "coordinator"}:
+        user.prn = prn
+        user.roll_number = roll_number
+        user.department = department
+        user.academic_year = academic_year
+        user.division = division
+    else:
+        user.prn = ""
+        user.roll_number = ""
+        user.department = ""
+        user.academic_year = ""
+        user.division = ""
+
+    if role == "team_member":
+        if member is None:
+            member = TeamMember(team_id=new_team_id, full_name=display_name, prn=prn)
+            member.user = user
+            db.session.add(member)
+        member.team_id = new_team_id
+        member.full_name = display_name
+        member.prn = prn
+        member.roll_number = roll_number
+        member.department = department
+        member.year = academic_year
+        member.division = division
+        member.email = email
+        member.phone = phone
+        member.active = True
+    elif member:
+        member.active = False
+
+    if role == "team_leader":
+        db.session.get(Team, new_team_id).leader_name = display_name
+
+    MentorTeamAssignment.query.filter_by(mentor_id=user.id).delete()
+    CoordinatorTeamAssignment.query.filter_by(coordinator_id=user.id).delete()
+    JudgeAssignment.query.filter_by(judge_id=user.id).delete()
+    if role == "mentor":
+        db.session.add_all(
+            MentorTeamAssignment(mentor_id=user.id, team_id=team_id)
+            for team_id in sorted(team_ids)
+        )
+    elif role == "coordinator":
+        db.session.add_all(
+            CoordinatorTeamAssignment(coordinator_id=user.id, team_id=team_id)
+            for team_id in sorted(team_ids)
+        )
+    elif role == "judge":
+        db.session.add_all(
+            JudgeAssignment(judge_id=user.id, team_id=team_id)
+            for team_id in sorted(team_ids)
+        )
+    if role != "coordinator":
+        CoordinatorDomainAssignment.query.filter_by(
+            coordinator_id=user.id
+        ).delete()
+
+    for phase_user in PhaseUserAssignment.query.filter_by(user_id=user.id).all():
+        phase = phase_user.phase_team_assignment.phase
+        if not phase.completed and phase.academic_year.active:
+            db.session.delete(phase_user)
+    db.session.flush()
+    phase_roles = {"team_leader", "team_member", "mentor", "coordinator"}
+    if role in phase_roles and team_ids:
+        active_assignments = (
+            PhaseTeamAssignment.query.join(ProjectPhase)
+            .filter(
+                PhaseTeamAssignment.team_id.in_(team_ids),
+                ProjectPhase.completed.is_(False),
+                ProjectPhase.academic_year.has(active=True),
+            )
+            .all()
+        )
+        db.session.add_all(
+            PhaseUserAssignment(
+                phase_team_assignment_id=assignment.id,
+                user_id=user.id,
+                role=role,
+            )
+            for assignment in active_assignments
+        )
+
+    log(
+        "Updated user profile",
+        f"{user.username} ({old_role} to {role}) · "
+        + ", ".join(sorted(team.team_code for team in Team.query.filter(
+            Team.id.in_(team_ids)
+        ).all())),
+    )
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        flash("The account profile conflicts with an existing username or PRN.", "danger")
+        return redirect(url_for("main.admin_users"))
+    flash(f"Profile updated for {user.username}.", "success")
     return redirect(url_for("main.admin_users"))
 
 

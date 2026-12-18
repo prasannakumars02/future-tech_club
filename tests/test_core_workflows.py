@@ -2760,6 +2760,230 @@ class CoreWorkflowTests(unittest.TestCase):
             self.assertEqual(student.prn, "NEWPRN123")
             self.assertEqual(student.member_record.prn, "NEWPRN123")
 
+    def test_admin_can_edit_complete_member_profile_and_team(self):
+        with self.app.app_context():
+            teams = Team.query.filter(
+                Team.team_code.in_(["FT_01", "FT_02"])
+            ).all()
+            team_ids = {team.team_code: team.id for team in teams}
+            old_assignment = PhaseTeamAssignment.query.filter_by(
+                team_id=team_ids["FT_01"]
+            ).join(ProjectPhase).first()
+            new_assignment = PhaseTeamAssignment.query.filter_by(
+                team_id=team_ids["FT_02"]
+            ).join(ProjectPhase).first()
+            student = User(
+                username="profile_edit_member",
+                role="team_member",
+                display_name="Old Member Name",
+                team_id=team_ids["FT_01"],
+                prn="PROFILEEDIT001",
+                email="old@example.test",
+            )
+            student.set_password("ProfileEdit123!")
+            member = TeamMember(
+                team_id=team_ids["FT_01"],
+                full_name="Old Member Name",
+                prn="PROFILEEDIT001",
+                department="Computer Science and Engineering",
+                year="FY",
+                division="A",
+                user=student,
+            )
+            db.session.add(member)
+            db.session.flush()
+            db.session.add(PhaseUserAssignment(
+                phase_team_assignment_id=old_assignment.id,
+                user_id=student.id,
+                role="team_member",
+            ))
+            user_id = student.id
+            old_assignment_id = old_assignment.id
+            new_assignment_id = new_assignment.id
+            db.session.commit()
+
+        admin = self.app.test_client()
+        self.assertEqual(admin.post("/login", data={
+            "username": "admin",
+            "password": "Admin@12345!",
+            "role": "admin",
+        }).status_code, 302)
+        accounts = admin.get("/admin/users")
+        self.assertIn(b"Edit profile", accounts.data)
+        self.assertIn(b'name="roll_number"', accounts.data)
+
+        rejected_duplicate_username = admin.post(
+            f"/admin/users/{user_id}/profile",
+            data={
+                "username": "admin",
+                "display_name": "Updated Member",
+                "role": "team_member",
+                "team_id": str(team_ids["FT_02"]),
+                "prn": "PROFILEEDIT002",
+                "department": "Computer Science and Engineering",
+                "year": "SY",
+                "division": "B",
+            },
+        )
+        self.assertEqual(rejected_duplicate_username.status_code, 302)
+        with self.app.app_context():
+            self.assertEqual(
+                db.session.get(User, user_id).username,
+                "profile_edit_member",
+            )
+
+        updated = admin.post(
+            f"/admin/users/{user_id}/profile",
+            data={
+                "username": "profile_edit_member_new",
+                "display_name": "Updated Member Name",
+                "role": "team_member",
+                "team_id": str(team_ids["FT_02"]),
+                "prn": "PROFILEEDIT002",
+                "roll_number": "R-42",
+                "department": "Computer Science and Engineering",
+                "year": "SY",
+                "division": "B",
+                "email": "updated@example.test",
+                "phone": "+1 555 0100",
+            },
+        )
+        self.assertEqual(updated.status_code, 302)
+        with self.app.app_context():
+            student = db.session.get(User, user_id)
+            member = student.member_record
+            self.assertEqual(student.username, "profile_edit_member_new")
+            self.assertEqual(student.display_name, "Updated Member Name")
+            self.assertEqual(student.team_id, team_ids["FT_02"])
+            self.assertEqual(student.prn, "PROFILEEDIT002")
+            self.assertEqual(student.email, "updated@example.test")
+            self.assertEqual(student.phone, "+1 555 0100")
+            self.assertEqual(member.team_id, team_ids["FT_02"])
+            self.assertEqual(member.full_name, "Updated Member Name")
+            self.assertEqual(member.prn, "PROFILEEDIT002")
+            self.assertEqual(member.roll_number, "R-42")
+            self.assertEqual(member.year, "SY")
+            self.assertEqual(member.division, "B")
+            self.assertIsNone(PhaseUserAssignment.query.filter_by(
+                phase_team_assignment_id=old_assignment_id,
+                user_id=user_id,
+                role="team_member",
+            ).first())
+            self.assertIsNotNone(PhaseUserAssignment.query.filter_by(
+                phase_team_assignment_id=new_assignment_id,
+                user_id=user_id,
+                role="team_member",
+            ).first())
+
+    def test_admin_profile_edit_changes_role_and_preserves_completed_roster_history(self):
+        with self.app.app_context():
+            team = Team.query.filter_by(team_code="FT_01").one()
+            phase = ProjectPhase.query.filter_by(
+                academic_year_id=AcademicYear.query.filter_by(
+                    active=True
+                ).first().id
+            ).order_by(ProjectPhase.phase_number).first()
+            assignment = PhaseTeamAssignment.query.filter_by(
+                team_id=team.id,
+                phase_id=phase.id,
+            ).one()
+            team_id = team.id
+            phase_id = phase.id
+            student = User(
+                username="profile_role_change_member",
+                role="team_member",
+                display_name="Role Change Student",
+                team_id=team.id,
+                prn="ROLECHANGE001",
+            )
+            student.set_password("RoleChange123!")
+            member = TeamMember(
+                team_id=team.id,
+                full_name="Role Change Student",
+                prn="ROLECHANGE001",
+                department="Computer Science and Engineering",
+                year="FY",
+                division="A",
+                user=student,
+            )
+            db.session.add(member)
+            db.session.flush()
+            user_id = student.id
+            assignment_id = assignment.id
+            db.session.commit()
+
+        admin = self.app.test_client()
+        self.assertEqual(admin.post("/login", data={
+            "username": "admin",
+            "password": "Admin@12345!",
+            "role": "admin",
+        }).status_code, 302)
+        missing_team = admin.post(
+            f"/admin/users/{user_id}/profile",
+            data={
+                "username": "profile_role_change_member",
+                "display_name": "Role Change Student",
+                "role": "mentor",
+                "email": "",
+                "phone": "",
+            },
+        )
+        self.assertEqual(missing_team.status_code, 302)
+        with self.app.app_context():
+            self.assertEqual(
+                db.session.get(User, user_id).role,
+                "team_member",
+            )
+        changed = admin.post(
+            f"/admin/users/{user_id}/profile",
+            data={
+                "username": "profile_role_change_mentor",
+                "display_name": "Role Change Student",
+                "role": "mentor",
+                "team_ids": [str(team_id)],
+                "email": "mentor@example.test",
+                "phone": "",
+            },
+        )
+        self.assertEqual(changed.status_code, 302)
+        with self.app.app_context():
+            student = db.session.get(User, user_id)
+            self.assertEqual(student.role, "mentor")
+            self.assertIsNone(student.team_id)
+            self.assertFalse(student.member_record.active)
+            self.assertIsNotNone(MentorTeamAssignment.query.filter_by(
+                mentor_id=user_id,
+                team_id=team_id,
+            ).first())
+            self.assertIsNotNone(PhaseUserAssignment.query.filter_by(
+                phase_team_assignment_id=assignment_id,
+                user_id=user_id,
+                role="mentor",
+            ).first())
+
+            db.session.get(ProjectPhase, phase_id).completed = True
+            db.session.commit()
+
+        blocked_role_change = admin.post(
+            f"/admin/users/{user_id}/profile",
+            data={
+                "username": "profile_role_change_mentor",
+                "display_name": "Role Change Student",
+                "role": "coordinator",
+                "team_ids": [str(team_id)],
+                "email": "mentor@example.test",
+                "phone": "",
+            },
+        )
+        self.assertEqual(blocked_role_change.status_code, 302)
+        with self.app.app_context():
+            self.assertEqual(db.session.get(User, user_id).role, "mentor")
+            self.assertIsNotNone(PhaseUserAssignment.query.filter_by(
+                phase_team_assignment_id=assignment_id,
+                user_id=user_id,
+                role="mentor",
+            ).first())
+
     def test_admin_delete_member_removes_roster_entry_and_disables_login(self):
         with self.app.app_context():
             team = Team.query.filter_by(team_code="FT_01").one()
