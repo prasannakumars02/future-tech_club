@@ -6570,6 +6570,23 @@ def team_details(team_id):
         abort(404)
 
     leader_member, roster_member_count = team_roster_display(team)
+    leader_account = None
+    if team.leader_name and not leader_member:
+        normalized_leader_name = team.leader_name.strip().casefold()
+        leader_accounts = User.query.filter_by(
+            team_id=team.id, role="team_leader"
+        ).order_by(User.active.desc(), User.id.desc()).all()
+        leader_account = next(
+            (
+                account
+                for account in leader_accounts
+                if (account.display_name or "").strip().casefold()
+                == normalized_leader_name
+            ),
+            None,
+        )
+        if leader_account is None and len(leader_accounts) == 1:
+            leader_account = leader_accounts[0]
     is_staff = current_user.role in {"admin", "mentor", "coordinator"}
     score_details = approved_team_score_details(team)
     if current_user.role == "admin":
@@ -6597,6 +6614,7 @@ def team_details(team_id):
         "team/details.html",
         team=team,
         leader_member=leader_member,
+        leader_account=leader_account,
         roster_member_count=roster_member_count,
         is_staff=is_staff,
         can_upload_problem_statements=current_user.role in {

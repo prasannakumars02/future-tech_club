@@ -3865,6 +3865,21 @@ class CoreWorkflowTests(unittest.TestCase):
         with self.app.app_context():
             team = Team.query.filter_by(team_code="FT_01").one()
             team.leader_name = "Team Details Leader"
+            team.department = "Computer Science and Engineering"
+            team.year = "TY"
+            team.division = "B"
+            team.email = "team-details-leader@example.test"
+            team.phone = "555-0101"
+            leader = User(
+                username="team_details_leader",
+                role="team_leader",
+                display_name="Team Details Leader",
+                team_id=team.id,
+                prn="TEAMDETAILSLEADER001",
+                roll_number="17",
+            )
+            leader.set_password("Leader123!")
+            db.session.add(leader)
             db.session.add_all(
                 [
                     TeamMember(
@@ -3884,6 +3899,14 @@ class CoreWorkflowTests(unittest.TestCase):
         self.assertIn(b"Members \xc2\xb7 4", response.data)
         self.assertIn(b"Team Details Leader", response.data)
         self.assertIn(b"Team Leader", response.data)
+        self.assertIn(b"Username: team_details_leader", response.data)
+        self.assertIn(b"TEAMDETAILSLEADER001 \xc2\xb7 Roll 17", response.data)
+        self.assertIn(
+            b"Computer Science and Engineering \xc2\xb7 TY \xc2\xb7 Division B",
+            response.data,
+        )
+        self.assertIn(b"team-details-leader@example.test", response.data)
+        self.assertIn(b"Phone: 555-0101", response.data)
         for index in range(1, 4):
             self.assertIn(f"Team Details Member {index}".encode(), response.data)
 

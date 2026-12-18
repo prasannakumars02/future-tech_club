@@ -130,7 +130,14 @@
       {% if team.leader_name|trim and not leader_member %}
       <div class="member-row">
         <div class="member-name">{{ team.leader_name|trim }}</div>
-        <div class="small muted">Username: {{ current_user.username }} · Team Leader</div>
+        <div class="small muted">Team Leader · Username: {{ current_user.username }}</div>
+        {% if current_user.prn or current_user.roll_number %}<div class="small muted">{{ current_user.prn or '' }}{% if current_user.roll_number %} · Roll {{ current_user.roll_number }}{% endif %}</div>{% endif %}
+        {% set leader_department = current_user.department or team.department %}
+        {% set leader_year = current_user.academic_year or team.year %}
+        {% set leader_division = current_user.division or team.division %}
+        {% if leader_department or leader_year or leader_division %}<div class="small muted">{{ leader_department or '—' }}{% if leader_year %} · {{ leader_year }}{% endif %}{% if leader_division %} · Division {{ leader_division }}{% endif %}</div>{% endif %}
+        {% if current_user.email or team.email %}<div class="small">{{ current_user.email or team.email }}</div>{% endif %}
+        {% if current_user.phone or team.phone %}<div class="small muted">Phone: {{ current_user.phone or team.phone }}</div>{% endif %}
       </div>
       {% endif %}
       {% for member in team.members %}

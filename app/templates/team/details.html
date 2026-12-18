@@ -87,7 +87,19 @@
       <div class="member-row"><strong>Contact</strong><div>{{ team.email or '—' }}{% if team.phone %} · {{ team.phone }}{% endif %}</div></div>
       <h4 class="mt-4">Members · {{ roster_member_count }}</h4>
       {% if team.leader_name|trim and not leader_member %}
-      <div class="member-row"><strong>{{ team.leader_name|trim }}</strong><div class="small muted">Team Leader</div></div>
+      <div class="member-row">
+        <strong>{{ team.leader_name|trim }}</strong>
+        <div class="small muted">Team Leader{% if leader_account and leader_account.username %} · Username: {{ leader_account.username }}{% endif %}</div>
+        {% if leader_account and (leader_account.prn or leader_account.roll_number) %}<div class="small muted">{{ leader_account.prn or '' }}{% if leader_account.roll_number %} · Roll {{ leader_account.roll_number }}{% endif %}</div>{% endif %}
+        {% set leader_department = (leader_account.department if leader_account else '') or team.department %}
+        {% set leader_year = (leader_account.academic_year if leader_account else '') or team.year %}
+        {% set leader_division = (leader_account.division if leader_account else '') or team.division %}
+        {% if leader_department or leader_year or leader_division %}<div class="small">{{ leader_department or '—' }}{% if leader_year %} · {{ leader_year }}{% endif %}{% if leader_division %} · Division {{ leader_division }}{% endif %}</div>{% endif %}
+        {% set leader_email = (leader_account.email if leader_account else '') or team.email %}
+        {% set leader_phone = (leader_account.phone if leader_account else '') or team.phone %}
+        {% if leader_email %}<div class="small">{{ leader_email }}</div>{% endif %}
+        {% if leader_phone %}<div class="small muted">Phone: {{ leader_phone }}</div>{% endif %}
+      </div>
       {% endif %}
       {% for member in team.members %}
       {% set is_team_leader = leader_member and member.id == leader_member.id %}
