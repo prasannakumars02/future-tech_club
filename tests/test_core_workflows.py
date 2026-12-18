@@ -3202,6 +3202,132 @@ class CoreWorkflowTests(unittest.TestCase):
             )
             self.assertEqual(account.mentor_team_assignments, [])
 
+    def test_admin_dashboard_member_count_includes_team_leader(self):
+        with self.app.app_context():
+            team = Team.query.filter_by(team_code="FT_01").one()
+            team.leader_name = "Dashboard Team Leader"
+            db.session.add_all(
+                [
+                    TeamMember(
+                        team_id=team.id,
+                        full_name=f"Dashboard Member {index}",
+                        prn=f"DASHBOARD-MEMBER-{index}",
+                    )
+                    for index in range(1, 4)
+                ]
+            )
+            db.session.commit()
+
+        self.assertEqual(self.login("admin", "Admin@12345!").status_code, 302)
+        response = self.client.get("/admin")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b'data-label="Members">4</td>', response.data)
+
+    def test_admin_can_clear_exact_resolved_roster_history_without_changing_roster(self):
+        with self.app.app_context():
+            team = Team.query.filter_by(team_code="FT_27").one()
+            coordinator = User(
+                username="history_coordinator",
+                role="coordinator",
+                display_name="Prathamesh Patil",
+            )
+            coordinator.set_password("CoordinatorPass123!")
+            db.session.add(coordinator)
+            db.session.flush()
+            db.session.add(
+                CoordinatorTeamAssignment(
+                    coordinator_id=coordinator.id,
+                    team_id=team.id,
+                )
+            )
+            members = {
+                name: TeamMember(
+                    team_id=team.id,
+                    full_name=name,
+                    prn=f"HISTORY-{index}",
+                )
+                for index, name in enumerate(
+                    (
+                        "Shreya Basawaraj Nandargi",
+                        "Gayatri Subhash Teli",
+                        "Anjali Satish Dindure",
+                        "Sandeep Hiremath",
+                    ),
+                    start=1,
+                )
+            }
+            db.session.add_all(members.values())
+            db.session.flush()
+            requests = [
+                TeamMemberChangeRequest(
+                    team_id=team.id,
+                    requested_by=coordinator.id,
+                    action=action,
+                    status=status,
+                    member=members.get(name) if action != "add" else None,
+                    full_name=name if action == "add" else "",
+                )
+                for action, status, name in (
+                    ("remove", "Approved", "Shreya Basawaraj Nandargi"),
+                    ("remove", "Approved", "Gayatri Subhash Teli"),
+                    ("remove", "Approved", "Anjali Satish Dindure"),
+                    ("remove", "Approved", "Sandeep Hiremath"),
+                    ("remove", "Rejected", "Gayatri Subhash Teli"),
+                    ("update", "Rejected", "Sandeep Hiremath"),
+                    ("update", "Rejected", "Shreya Basawaraj Nandargi"),
+                    ("update", "Rejected", "Anjali Satish Dindure"),
+                    ("add", "Rejected", "Gayatri Subhash Teli"),
+                    ("update", "Rejected", "Sandeep Hiremath"),
+                )
+            ]
+            pending_request = TeamMemberChangeRequest(
+                team_id=team.id,
+                requested_by=coordinator.id,
+                action="update",
+                status="Pending",
+                member=members["Sandeep Hiremath"],
+            )
+            db.session.add_all(requests + [pending_request])
+            db.session.commit()
+            request_ids = [
+                change_request.id
+                for change_request in TeamMemberChangeRequest.query.filter_by(
+                    requested_by=coordinator.id,
+                    team_id=team.id,
+                )
+                .filter(TeamMemberChangeRequest.status.in_(("Approved", "Rejected")))
+                .all()
+            ]
+            user_id = coordinator.id
+            team_id = team.id
+
+        self.assertEqual(self.login("admin", "Admin@12345!").status_code, 302)
+        users_page = self.client.get("/admin/users")
+        self.assertEqual(users_page.status_code, 200)
+        self.assertIn(b"Delete 10 FT_27 history rows", users_page.data)
+        incomplete_selection = self.client.post(
+            f"/admin/users/{user_id}/teams/{team_id}/roster-history",
+            data={"request_ids": [str(request_id) for request_id in request_ids[:9]]},
+        )
+        self.assertEqual(incomplete_selection.status_code, 400)
+        response = self.client.post(
+            f"/admin/users/{user_id}/teams/{team_id}/roster-history",
+            data={"request_ids": [str(request_id) for request_id in request_ids]},
+        )
+        self.assertEqual(response.status_code, 302)
+
+        with self.app.app_context():
+            remaining_requests = TeamMemberChangeRequest.query.filter_by(
+                requested_by=user_id,
+                team_id=team_id,
+            ).all()
+            self.assertEqual(len(remaining_requests), 1)
+            self.assertEqual(remaining_requests[0].status, "Pending")
+            self.assertEqual(
+                TeamMember.query.filter_by(team_id=team_id, active=True).count(),
+                4,
+            )
+
     def test_admin_dashboard_shows_mentor_coordinator_counts_status_and_teams(self):
         with self.app.app_context():
             teams = Team.query.filter(
@@ -3608,6 +3734,32 @@ class CoreWorkflowTests(unittest.TestCase):
                 f'href="/teams/{team_id}/details"><strong>FT_01'.encode(),
                 overview_response.data,
             )
+
+    def test_team_details_roster_includes_leader_in_total_and_list(self):
+        with self.app.app_context():
+            team = Team.query.filter_by(team_code="FT_01").one()
+            team.leader_name = "Team Details Leader"
+            db.session.add_all(
+                [
+                    TeamMember(
+                        team_id=team.id,
+                        full_name=f"Team Details Member {index}",
+                        prn=f"TEAM-DETAILS-{index}",
+                    )
+                    for index in range(1, 4)
+                ]
+            )
+            db.session.commit()
+            team_id = team.id
+
+        self.assertEqual(self.login("admin", "Admin@12345!").status_code, 302)
+        response = self.client.get(f"/teams/{team_id}/details")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"Members \xc2\xb7 4", response.data)
+        self.assertIn(b"Team Details Leader", response.data)
+        self.assertIn(b"Team Leader", response.data)
+        for index in range(1, 4):
+            self.assertIn(f"Team Details Member {index}".encode(), response.data)
 
     def test_public_home_and_domain_show_project_details_only_after_clicking(self):
         with self.app.app_context():

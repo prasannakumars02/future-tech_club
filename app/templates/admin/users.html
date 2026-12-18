@@ -80,6 +80,13 @@
         <button class="btn btn-sm btn-outline-danger ms-1">Delete account</button>
       </form>
       {% endif %}
+      {% for history_action in roster_history_actions.get(user.id, []) %}
+      <form method="post" action="{{ url_for('main.clear_resolved_roster_history', user_id=user.id, team_id=history_action.team_id) }}" class="mt-2" onsubmit="return confirm('Permanently delete the ten resolved roster history records for this account and team? Pending requests, roster data, and workflow will remain unchanged.');">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        {% for request_id in history_action.request_ids %}<input type="hidden" name="request_ids" value="{{ request_id }}">{% endfor %}
+        <button class="btn btn-sm btn-outline-danger">Delete 10 {{ history_action.team_code }} history rows</button>
+      </form>
+      {% endfor %}
     </td>
     <td>
       {% if user.id != current_user.id and user.role != 'admin' %}

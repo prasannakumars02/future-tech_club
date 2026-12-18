@@ -5280,6 +5280,7 @@ def admin_users():
                 )
         return redirect(url_for("main.admin_users"))
     users = User.query.options(selectinload(User.member_record)).order_by(User.id).all()
+    users_by_id = {user.id: user for user in users}
     teams = Team.query.order_by(Team.team_code).all()
     team_labels = {team.id: team.team_code for team in teams}
     assigned_team_labels = {}
@@ -5305,6 +5306,26 @@ def admin_users():
         assigned_team_ids.setdefault(assignment.judge_id, set()).add(
             assignment.team_id
         )
+    resolved_roster_histories = {}
+    for change_request in TeamMemberChangeRequest.query.filter(
+        TeamMemberChangeRequest.status.in_(("Approved", "Rejected"))
+    ).order_by(TeamMemberChangeRequest.id).all():
+        key = (change_request.requested_by, change_request.team_id)
+        resolved_roster_histories.setdefault(key, []).append(change_request)
+    roster_history_actions = {}
+    for (user_id, team_id), history in resolved_roster_histories.items():
+        account = users_by_id.get(user_id)
+        if (
+            account
+            and account.role in {"mentor", "coordinator"}
+            and team_id in assigned_team_ids.get(user_id, set())
+            and has_expected_resolved_roster_history(history)
+        ):
+            roster_history_actions.setdefault(user_id, []).append({
+                "team_id": team_id,
+                "team_code": team_labels[team_id],
+                "request_ids": [change_request.id for change_request in history],
+            })
     return render_template(
         "admin/users.html",
         users=users,
@@ -5312,7 +5333,80 @@ def admin_users():
         team_labels=team_labels,
         assigned_team_labels=assigned_team_labels,
         assigned_team_ids=assigned_team_ids,
+        roster_history_actions=roster_history_actions,
     )
+
+
+def has_expected_resolved_roster_history(change_requests):
+    action_status_counts = {}
+    for change_request in change_requests:
+        key = (change_request.action, change_request.status)
+        action_status_counts[key] = action_status_counts.get(key, 0) + 1
+    return len(change_requests) == 10 and action_status_counts == {
+        ("remove", "Approved"): 4,
+        ("remove", "Rejected"): 1,
+        ("update", "Rejected"): 4,
+        ("add", "Rejected"): 1,
+    }
+
+
+@main.route(
+    "/admin/users/<int:user_id>/teams/<int:team_id>/roster-history",
+    methods=["POST"],
+)
+@roles_required("admin")
+def clear_resolved_roster_history(user_id, team_id):
+    account = db.get_or_404(User, user_id)
+    team = db.get_or_404(Team, team_id)
+    if account.role == "mentor":
+        assignment = MentorTeamAssignment.query.filter_by(
+            mentor_id=account.id, team_id=team.id
+        ).first()
+    elif account.role == "coordinator":
+        assignment = CoordinatorTeamAssignment.query.filter_by(
+            coordinator_id=account.id, team_id=team.id
+        ).first()
+    else:
+        abort(403)
+    if not assignment:
+        abort(403)
+
+    try:
+        request_ids = {
+            int(value) for value in request.form.getlist("request_ids")
+        }
+    except ValueError:
+        abort(400, description="Invalid roster history selection.")
+    if len(request_ids) != 10:
+        abort(400, description="Select the ten confirmed roster history records.")
+
+    change_requests = TeamMemberChangeRequest.query.filter(
+        TeamMemberChangeRequest.id.in_(request_ids),
+        TeamMemberChangeRequest.requested_by == account.id,
+        TeamMemberChangeRequest.team_id == team.id,
+        TeamMemberChangeRequest.status.in_(("Approved", "Rejected")),
+    ).order_by(TeamMemberChangeRequest.id).all()
+    if (
+        {change_request.id for change_request in change_requests} != request_ids
+        or not has_expected_resolved_roster_history(change_requests)
+    ):
+        abort(
+            409,
+            description="Roster history changed. Refresh the account page before deleting.",
+        )
+
+    for change_request in change_requests:
+        db.session.delete(change_request)
+    log(
+        "Deleted resolved roster request history",
+        f"{account.username} · {team.team_code} · {len(change_requests)} records",
+    )
+    db.session.commit()
+    flash(
+        f"Deleted 10 resolved roster history records for {account.display_name or account.username} · {team.team_code}.",
+        "success",
+    )
+    return redirect(url_for("main.admin_users"))
 
 
 @main.route("/admin/users/<int:user_id>/contact", methods=["POST"])
