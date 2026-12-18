@@ -3377,6 +3377,47 @@ class CoreWorkflowTests(unittest.TestCase):
         )
         self.assertIn(b"<td>2</td>", team_row)
 
+    def test_coordinator_dashboard_member_count_includes_unregistered_leader(self):
+        with self.app.app_context():
+            team = Team.query.filter_by(team_code="FT_01").one()
+            team.leader_name = "Dashboard Team Leader"
+            db.session.add_all(
+                [
+                    TeamMember(
+                        team_id=team.id,
+                        full_name=f"Dashboard Member {index}",
+                        prn=f"COORDINATOR-DASHBOARD-{index}",
+                    )
+                    for index in range(1, 4)
+                ]
+            )
+            coordinator = User(
+                username="dashboard_count_coordinator",
+                role="coordinator",
+                display_name="Dashboard Count Coordinator",
+            )
+            coordinator.set_password("Coordinator123!")
+            db.session.add(coordinator)
+            db.session.flush()
+            db.session.add(
+                CoordinatorTeamAssignment(
+                    coordinator_id=coordinator.id,
+                    team_id=team.id,
+                )
+            )
+            db.session.commit()
+
+        self.assertEqual(
+            self.login("dashboard_count_coordinator", "Coordinator123!").status_code,
+            302,
+        )
+        response = self.client.get("/role/Coordinator")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(
+            b'<h2>4</h2><div class="stat-label">Registered students</div>',
+            response.data,
+        )
+
     def test_admin_can_clear_exact_resolved_roster_history_without_changing_roster(self):
         with self.app.app_context():
             team = Team.query.filter_by(team_code="FT_27").one()

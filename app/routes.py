@@ -8696,7 +8696,7 @@ def simple_dashboard(role):
         teams=teams,
         phase_assignments_by_team=phase_assignments_by_team,
         team_count=len(teams),
-        member_count=sum(len(team.members) for team in teams),
+        member_count=sum(team_roster_display(team)[1] for team in teams),
         video_count=sum(
             ProjectVideo.query.filter_by(team_id=team.id).count() for team in teams
         ),
