@@ -3397,7 +3397,21 @@ class CoreWorkflowTests(unittest.TestCase):
                 display_name="Dashboard Count Coordinator",
             )
             coordinator.set_password("Coordinator123!")
-            db.session.add(coordinator)
+            leader = User(
+                username="dashboard_count_leader",
+                role="team_leader",
+                display_name="Dashboard Team Leader",
+                team_id=team.id,
+                prn="COORDINATOR-LEADER-PRN",
+                roll_number="12",
+                email="leader@example.edu",
+                phone="1234567890",
+                department="Computer Science",
+                academic_year="TY",
+                division="A",
+            )
+            leader.set_password("Leader123!")
+            db.session.add_all([coordinator, leader])
             db.session.flush()
             db.session.add(
                 CoordinatorTeamAssignment(
@@ -3413,10 +3427,20 @@ class CoreWorkflowTests(unittest.TestCase):
         )
         response = self.client.get("/role/Coordinator")
         self.assertEqual(response.status_code, 200)
+        dashboard_text = response.get_data(as_text=True)
         self.assertIn(
-            b'<h2>4</h2><div class="stat-label">Registered students</div>',
-            response.data,
+            '<h2>4</h2><div class="stat-label">Registered students</div>',
+            dashboard_text,
         )
+        self.assertIn("TEAM MEMBERS · 4", dashboard_text)
+        self.assertIn("Dashboard Team Leader", dashboard_text)
+        self.assertIn(
+            "Team Leader · Username: dashboard_count_leader",
+            dashboard_text,
+        )
+        self.assertIn("COORDINATOR-LEADER-PRN · Roll 12", dashboard_text)
+        self.assertIn("leader@example.edu", dashboard_text)
+        self.assertIn("Phone: 1234567890", dashboard_text)
 
     def test_admin_can_clear_exact_resolved_roster_history_without_changing_roster(self):
         with self.app.app_context():

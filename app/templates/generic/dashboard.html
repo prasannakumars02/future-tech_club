@@ -200,8 +200,39 @@
         <div class="row mt-2"><div class="col-md-6"><div class="small muted">Problem statement</div><div class="project-copy">{{ (team.problem_statement or '—')|rich_text }}</div></div><div class="col-md-6"><div class="small muted">Objectives</div><div class="project-copy">{{ (team.objectives or '—')|rich_text }}</div></div></div>
         <div class="small muted mt-2">Technologies</div><div class="project-copy">{{ (team.technologies or '—')|rich_text }}</div>
       </div>
-      <div class="col-lg-5"><div class="small muted mb-2">TEAM MEMBERS · {{ team.members|length }}</div>
-        {% for member in team.members %}<div class="member-row"><div class="member-name">{{ member.full_name }}</div><div class="small muted">{{ member.prn }}{% if member.roll_number %} · {{ member.roll_number }}{% endif %}</div><div class="small">{{ member.email }}{% if member.phone %} · {{ member.phone }}{% endif %}</div><div class="small muted">{{ member.department }}{% if member.year %} · {{ member.year }}{% endif %}{% if member.division %} · Division {{ member.division }}{% endif %}</div>{% if current_user.role in ['coordinator', 'mentor'] %}<details class="mt-2"><summary>Request member detail changes</summary>{{ member_edit_form(member, 'staff-edit-' ~ member.id) }}<form method="post" action="{{ url_for('main.update_registered_team_member', member_id=member.id) }}" class="mt-2"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="remove"><button class="btn btn-sm btn-outline-danger">Request removal</button></form></details>{% endif %}</div>{% else %}<div class="muted small">No members registered yet.</div>{% endfor %}
+      <div class="col-lg-5"><div class="small muted mb-2">TEAM MEMBERS · {{ roster_member_counts[team.id] }}</div>
+        {% set leader_member = roster_leaders[team.id] %}
+        {% if team.leader_name|trim and not leader_member %}
+        {% set leader_account = roster_leader_accounts.get(team.id) %}
+        {% set leader_department = (leader_account.department if leader_account else '') or team.department %}
+        {% set leader_year = (leader_account.academic_year if leader_account else '') or team.year %}
+        {% set leader_division = (leader_account.division if leader_account else '') or team.division %}
+        {% set leader_email = (leader_account.email if leader_account else '') or team.email %}
+        {% set leader_phone = (leader_account.phone if leader_account else '') or team.phone %}
+        <div class="member-row">
+          <div class="member-name">{{ team.leader_name|trim }}</div>
+          <div class="small muted">Team Leader{% if leader_account and leader_account.username %} · Username: {{ leader_account.username }}{% endif %}</div>
+          {% if leader_account and (leader_account.prn or leader_account.roll_number) %}<div class="small muted">{{ leader_account.prn or '' }}{% if leader_account.roll_number %} · Roll {{ leader_account.roll_number }}{% endif %}</div>{% endif %}
+          {% if leader_department or leader_year or leader_division %}<div class="small muted">{{ leader_department or '—' }}{% if leader_year %} · {{ leader_year }}{% endif %}{% if leader_division %} · Division {{ leader_division }}{% endif %}</div>{% endif %}
+          {% if leader_email %}<div class="small">{{ leader_email }}</div>{% endif %}
+          {% if leader_phone %}<div class="small muted">Phone: {{ leader_phone }}</div>{% endif %}
+        </div>
+        {% endif %}
+        {% for member in team.members %}
+        {% set is_team_leader = leader_member and member.id == leader_member.id %}
+        <div class="member-row">
+          <div class="member-name">{{ team.leader_name|trim if is_team_leader else member.full_name }}</div>
+          {% if is_team_leader %}<div class="small muted">Team Leader</div>{% endif %}
+          <div class="small muted">{{ member.prn }}{% if member.roll_number %} · {{ member.roll_number }}{% endif %}</div>
+          <div class="small">{{ member.email }}{% if member.phone %} · {{ member.phone }}{% endif %}</div>
+          <div class="small muted">{{ member.department }}{% if member.year %} · {{ member.year }}{% endif %}{% if member.division %} · Division {{ member.division }}{% endif %}</div>
+          {% if current_user.role in ['coordinator', 'mentor'] %}
+          <details class="mt-2"><summary>Request member detail changes</summary>{{ member_edit_form(member, 'staff-edit-' ~ member.id) }}<form method="post" action="{{ url_for('main.update_registered_team_member', member_id=member.id) }}" class="mt-2"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="remove"><button class="btn btn-sm btn-outline-danger">Request removal</button></form></details>
+          {% endif %}
+        </div>
+        {% else %}
+        {% if roster_member_counts[team.id] == 0 %}<div class="muted small">No members registered yet.</div>{% endif %}
+        {% endfor %}
       </div>
     </div>
     <div class="d-flex flex-wrap align-items-center gap-2 mt-3 pt-3 border-top">

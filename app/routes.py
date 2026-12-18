@@ -8687,6 +8687,14 @@ def simple_dashboard(role):
         team.id: team_results(team) for team in teams
         if team.domain_id and domain_result_published(team.domain_id)
     }
+    roster_member_counts = {}
+    roster_leaders = {}
+    roster_leader_accounts = {}
+    for team in teams:
+        leader_member, roster_member_counts[team.id] = team_roster_display(team)
+        roster_leaders[team.id] = leader_member
+        if team.leader_name and not leader_member:
+            roster_leader_accounts[team.id] = team_leader_account(team)
     roster_change_requests = TeamMemberChangeRequest.query.filter_by(
         requested_by=current_user.id
     ).order_by(TeamMemberChangeRequest.created_at.desc()).limit(20).all()
@@ -8696,7 +8704,10 @@ def simple_dashboard(role):
         teams=teams,
         phase_assignments_by_team=phase_assignments_by_team,
         team_count=len(teams),
-        member_count=sum(team_roster_display(team)[1] for team in teams),
+        member_count=sum(roster_member_counts.values()),
+        roster_member_counts=roster_member_counts,
+        roster_leaders=roster_leaders,
+        roster_leader_accounts=roster_leader_accounts,
         video_count=sum(
             ProjectVideo.query.filter_by(team_id=team.id).count() for team in teams
         ),
