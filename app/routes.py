@@ -5687,7 +5687,29 @@ def update_user_prn(user_id):
         User.id != user.id,
     ).first()
     if duplicate_member or duplicate_user:
-        flash("That PRN is already registered to another account.", "danger")
+        conflict_details = []
+        if duplicate_user:
+            conflict_details.append(
+                f"account {duplicate_user.username} ({duplicate_user.role})"
+            )
+        if duplicate_member and not (
+            duplicate_user and duplicate_member.user_id == duplicate_user.id
+        ):
+            if duplicate_member.user:
+                member_description = (
+                    f"team member {duplicate_member.full_name} "
+                    f"({duplicate_member.user.username})"
+                )
+            else:
+                member_description = (
+                    f"unlinked roster entry for {duplicate_member.full_name} "
+                    f"in {duplicate_member.team.team_code}"
+                )
+            conflict_details.append(member_description)
+        flash(
+            "That PRN is already registered to " + " and ".join(conflict_details) + ".",
+            "danger",
+        )
         return redirect(url_for("main.admin_users"))
 
     user.prn = prn

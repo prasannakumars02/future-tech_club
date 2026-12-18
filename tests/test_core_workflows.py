@@ -2721,7 +2721,14 @@ class CoreWorkflowTests(unittest.TestCase):
                 full_name="Existing PRN Owner",
                 prn="TAKENPRN001",
             )
-            db.session.add_all([student, duplicate])
+            duplicate_account = User(
+                username="prn_duplicate_account",
+                role="judge",
+                prn="TAKENPRN002",
+                display_name="Duplicate Account Owner",
+            )
+            duplicate_account.set_password("DuplicatePassword123!")
+            db.session.add_all([student, duplicate, duplicate_account])
             db.session.flush()
             member = TeamMember(
                 team_id=team.id,
@@ -2741,10 +2748,27 @@ class CoreWorkflowTests(unittest.TestCase):
         }).status_code, 302)
         accounts = admin.get("/admin/users")
         self.assertIn(b"Edit PRN", accounts.data)
-        self.assertEqual(admin.post(
+        duplicate_member_response = admin.post(
             f"/admin/users/{user_id}/prn",
             data={"prn": "TAKENPRN001"},
-        ).status_code, 302)
+            follow_redirects=True,
+        )
+        self.assertEqual(duplicate_member_response.status_code, 200)
+        self.assertIn(b"Existing PRN Owner", duplicate_member_response.data)
+        self.assertIn(b"FT_01", duplicate_member_response.data)
+        with self.app.app_context():
+            student = db.session.get(User, user_id)
+            self.assertEqual(student.prn, "OLDPRN001")
+            self.assertEqual(student.member_record.prn, "OLDPRN001")
+
+        duplicate_user_response = admin.post(
+            f"/admin/users/{user_id}/prn",
+            data={"prn": "TAKENPRN002"},
+            follow_redirects=True,
+        )
+        self.assertEqual(duplicate_user_response.status_code, 200)
+        self.assertIn(b"prn_duplicate_account", duplicate_user_response.data)
+        self.assertIn(b"judge", duplicate_user_response.data)
         with self.app.app_context():
             student = db.session.get(User, user_id)
             self.assertEqual(student.prn, "OLDPRN001")
