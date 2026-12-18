@@ -5686,6 +5686,49 @@ def update_user_prn(user_id):
         db.func.upper(User.prn) == prn,
         User.id != user.id,
     ).first()
+    archived_duplicate = False
+    if (
+        duplicate_member
+        and not duplicate_user
+        and not duplicate_member.active
+        and duplicate_member.user_id is None
+        and user.role == "team_member"
+        and member
+        and duplicate_member.team_id == member.team_id
+    ):
+        target_name = re.sub(
+            r"[^a-z0-9]+", " ", member.full_name.casefold()
+        ).split()
+        duplicate_name = re.sub(
+            r"[^a-z0-9]+", " ", duplicate_member.full_name.casefold()
+        ).split()
+        same_student_name = (
+            len(target_name) >= 2
+            and len(duplicate_name) >= 2
+            and target_name[0] == duplicate_name[0]
+            and target_name[-1] == duplicate_name[-1]
+        )
+        archived_prn = f"ARCHIVED-{duplicate_member.id}"
+        archive_prn_in_use = (
+            TeamMember.query.filter(
+                db.func.upper(TeamMember.prn) == archived_prn,
+                TeamMember.id != duplicate_member.id,
+            ).first()
+            or User.query.filter(
+                db.func.upper(User.prn) == archived_prn,
+                User.id != user.id,
+            ).first()
+        )
+        if same_student_name and not archive_prn_in_use:
+            previous_prn = duplicate_member.prn
+            duplicate_member.prn = archived_prn
+            log(
+                "Archived duplicate PRN on inactive roster entry",
+                f"{duplicate_member.team.team_code}: {duplicate_member.full_name} "
+                f"({previous_prn})",
+            )
+            duplicate_member = None
+            archived_duplicate = True
     if duplicate_member or duplicate_user:
         conflict_details = []
         if duplicate_user:
@@ -5717,7 +5760,13 @@ def update_user_prn(user_id):
         member.prn = prn
     log("Updated user PRN", f"{user.username}: {prn}")
     db.session.commit()
-    flash(f"PRN updated for {user.username}.", "success")
+    success_message = f"PRN updated for {user.username}."
+    if archived_duplicate:
+        success_message += (
+            " The inactive duplicate roster entry was archived; its "
+            "historical attendance was retained."
+        )
+    flash(success_message, "success")
     return redirect(url_for("main.admin_users"))
 
 

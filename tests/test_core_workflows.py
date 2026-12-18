@@ -2784,6 +2784,71 @@ class CoreWorkflowTests(unittest.TestCase):
             self.assertEqual(student.prn, "NEWPRN123")
             self.assertEqual(student.member_record.prn, "NEWPRN123")
 
+    def test_admin_can_release_inactive_same_student_duplicate_prn_without_losing_attendance(self):
+        with self.app.app_context():
+            team = Team.query.filter_by(team_code="FT_01").one()
+            admin_user = User.query.filter_by(username="admin").one()
+            student = User(
+                username="prn_orphan_correction_student",
+                role="team_member",
+                display_name="Shashank Jagdish Madur",
+                team_id=team.id,
+                prn="OLDPRN002",
+            )
+            student.set_password("StudentPassword123!")
+            member = TeamMember(
+                team_id=team.id,
+                full_name="Shashank Jagdish Madur",
+                prn="OLDPRN002",
+                department="Computer Science and Engineering",
+                year="SY",
+                division="A",
+                user=student,
+            )
+            stale_member = TeamMember(
+                team_id=team.id,
+                full_name="Shashank Madur",
+                prn="TAKENPRN003",
+                active=False,
+            )
+            db.session.add_all([member, stale_member])
+            db.session.flush()
+            stale_member_id = stale_member.id
+            db.session.add(Attendance(
+                member_id=stale_member.id,
+                event_date=datetime(2026, 3, 11).date(),
+                status="present",
+                marked_by=admin_user.id,
+            ))
+            user_id = student.id
+            db.session.commit()
+
+        admin = self.app.test_client()
+        self.assertEqual(admin.post("/login", data={
+            "username": "admin",
+            "password": "Admin@12345!",
+            "role": "admin",
+        }).status_code, 302)
+        response = admin.post(
+            f"/admin/users/{user_id}/prn",
+            data={"prn": "TAKENPRN003"},
+            follow_redirects=True,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"historical attendance was retained", response.data)
+
+        with self.app.app_context():
+            student = db.session.get(User, user_id)
+            stale_member = db.session.get(TeamMember, stale_member_id)
+            self.assertEqual(student.prn, "TAKENPRN003")
+            self.assertEqual(student.member_record.prn, "TAKENPRN003")
+            self.assertEqual(stale_member.prn, f"ARCHIVED-{stale_member_id}")
+            self.assertFalse(stale_member.active)
+            self.assertEqual(
+                Attendance.query.filter_by(member_id=stale_member_id).count(),
+                1,
+            )
+
     def test_admin_can_edit_complete_member_profile_and_team(self):
         with self.app.app_context():
             teams = Team.query.filter(
