@@ -3800,6 +3800,9 @@ def admin_dashboard():
         User.role, User.display_name, User.username
     ).all()
     all_teams = Team.query.order_by(Team.team_code).all()
+    roster_member_counts = {
+        team.id: team_roster_display(team)[1] for team in all_teams
+    }
     phase_assignments_by_team = visible_phase_assignments_by_team(current_user)
     team_labels = {team.id: team.team_code for team in all_teams}
     account_team_labels = {
@@ -3928,6 +3931,7 @@ def admin_dashboard():
         nominations=Nomination.query.count(), winners=Winner.query.count(),
         domains=Domain.query.order_by(Domain.id).all(),
         all_teams=all_teams,
+        roster_member_counts=roster_member_counts,
         phase_assignments_by_team=phase_assignments_by_team,
         evaluation_progress=evaluation_progress,
         admin_score_by_team={

@@ -3321,6 +3321,34 @@ class CoreWorkflowTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn(b'data-label="Members">4</td>', response.data)
 
+    def test_admin_dashboard_does_not_count_registered_leader_twice(self):
+        with self.app.app_context():
+            team = Team(team_code="FT_99", leader_name="Registered Team Leader")
+            db.session.add(team)
+            db.session.flush()
+            db.session.add_all([
+                TeamMember(
+                    team_id=team.id,
+                    full_name="registered team leader",
+                    prn="ADMINLEADER001",
+                ),
+                TeamMember(
+                    team_id=team.id,
+                    full_name="Another Registered Student",
+                    prn="ADMINLEADER002",
+                ),
+            ])
+            db.session.commit()
+
+        self.assertEqual(self.login("admin", "Admin@12345!").status_code, 302)
+        response = self.client.get("/admin")
+        self.assertEqual(response.status_code, 200)
+        team_row = next(
+            row for row in response.data.split(b"<tr>")
+            if b">FT_99</strong>" in row
+        )
+        self.assertIn(b'data-label="Members">2</td>', team_row)
+
     def test_admin_can_clear_exact_resolved_roster_history_without_changing_roster(self):
         with self.app.app_context():
             team = Team.query.filter_by(team_code="FT_27").one()

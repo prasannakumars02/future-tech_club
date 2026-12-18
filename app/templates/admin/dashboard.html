@@ -137,7 +137,7 @@
             <td data-label="Team"><a href="{{ url_for('main.team_details', team_id=team.id) }}"><strong>{{ team.team_code }}</strong></a><div class="small muted">{{ team.leader_name or team.name }}</div></td>
             <td data-label="Domain">{{ team.domain.code if team.domain else '—' }}</td>
             <td data-label="Project">{{ team.project_title or 'Not submitted' }}</td>
-            <td data-label="Members">{{ team.members|length + (1 if team.leader_name else 0) }}</td>
+            <td data-label="Members">{{ roster_member_counts[team.id] }}</td>
             <td data-label="Video">{% if team.videos %}<a href="{{ url_for('main.view_project_video', video_id=team.videos[0].id) }}">Watch</a>{% else %}<span class="muted">—</span>{% endif %}</td>
             <td data-label="Status"><span class="badge rounded-pill text-bg-{{ 'success' if team.registration_status == 'Approved' else 'secondary' }}">{{ team.registration_status }}</span></td>
           </tr>{% endfor %}</tbody>
