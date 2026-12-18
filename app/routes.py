@@ -6350,6 +6350,102 @@ def update_registered_team_member(member_id):
     return redirect(dashboard)
 
 
+@main.route("/teams/<int:team_id>/leader-details", methods=["POST"])
+@roles_required("coordinator", "mentor")
+def update_team_leader_details(team_id):
+    team = db.get_or_404(Team, team_id)
+    if not can_view_team(current_user, team):
+        abort(403)
+    if published_results():
+        abort(409, description="Team membership is frozen after nominations are published.")
+
+    leader_member, _ = team_roster_display(team)
+    leader_account = team_leader_account(team)
+    if (
+        not (team.leader_name or "").strip()
+        or leader_member
+        or not leader_account
+        or leader_account.team_id != team.id
+        or leader_account.role != "team_leader"
+    ):
+        abort(409, description="This team leader cannot be edited from this roster.")
+
+    dashboard = url_for(
+        "main.simple_dashboard",
+        role="Coordinator" if current_user.role == "coordinator" else "Mentor",
+    )
+    if TeamMemberChangeRequest.query.filter_by(
+        team_id=team.id,
+        leader_user_id=leader_account.id,
+        status="Pending",
+    ).first():
+        flash("An admin decision is already pending for this team leader.", "warning")
+        return redirect(dashboard)
+
+    full_name = request.form.get("full_name", "").strip()
+    prn = request.form.get("prn", "").strip().upper()
+    roll_number = request.form.get("roll_number", "").strip()
+    department = request.form.get("department", "").strip()
+    year_choice = request.form.get("year", "").strip()
+    division = request.form.get("division", "").strip()
+    email = request.form.get("email", "").strip()
+    phone = request.form.get("phone", "").strip()
+    if not full_name or len(full_name) > 150:
+        flash("Enter a valid team leader name.", "danger")
+        return redirect(dashboard)
+    if not re.fullmatch(r"[A-Z0-9_/-]{3,60}", prn):
+        flash("PRN must contain 3–60 letters, numbers, underscores, slashes or hyphens.", "danger")
+        return redirect(dashboard)
+    if department != "Computer Science and Engineering":
+        flash("Department must be Computer Science and Engineering.", "danger")
+        return redirect(dashboard)
+    if year_choice not in {"FY", "SY", "TY", "B-Tech"}:
+        flash("Select a valid year: FY, SY, TY, or B-Tech.", "danger")
+        return redirect(dashboard)
+    if division not in {"A", "B", "C"}:
+        flash("Select a valid division: A, B, or C.", "danger")
+        return redirect(dashboard)
+    if len(roll_number) > 40 or len(email) > 150 or len(phone) > 40:
+        flash("One or more leader details are too long. Check the form and try again.", "danger")
+        return redirect(dashboard)
+
+    member_query = TeamMember.query.filter(
+        db.func.upper(TeamMember.prn) == prn
+    )
+    if leader_account.member_record:
+        member_query = member_query.filter(
+            TeamMember.id != leader_account.member_record.id
+        )
+    duplicate_member = member_query.first()
+    duplicate_user = User.query.filter(
+        db.func.upper(User.prn) == prn,
+        User.id != leader_account.id,
+    ).first()
+    if duplicate_member or duplicate_user:
+        flash("That PRN is already registered to another team.", "danger")
+        return redirect(dashboard)
+
+    change_request = TeamMemberChangeRequest(
+        team_id=team.id,
+        leader_user_id=leader_account.id,
+        requested_by=current_user.id,
+        action="update_leader",
+        full_name=full_name,
+        prn=prn,
+        roll_number=roll_number,
+        department=department,
+        year=year_choice,
+        division=division,
+        email=email,
+        phone=phone,
+    )
+    db.session.add(change_request)
+    log("Requested team leader detail update", f"{team.team_code}: {leader_account.username}")
+    db.session.commit()
+    flash("Team leader detail update request sent to the admin for approval.", "success")
+    return redirect(dashboard)
+
+
 @main.route("/admin/team-member-requests/<int:request_id>", methods=["POST"])
 @roles_required("admin")
 def review_team_member_change_request(request_id):
@@ -6485,6 +6581,64 @@ def review_team_member_change_request(request_id):
             member.user.phone = member.phone
         log("Approved team member update", f"{team.team_code}: {member.prn}")
         flash("Member details updated after admin approval.", "success")
+    elif change_request.action == "update_leader":
+        leader_account = change_request.leader_account
+        if (
+            not leader_account
+            or leader_account.role != "team_leader"
+            or leader_account.team_id != team.id
+            or team_leader_account(team) != leader_account
+        ):
+            abort(409, description="The requested team leader is no longer assigned.")
+        leader_member, _ = team_roster_display(team)
+        if leader_member and leader_member.user_id != leader_account.id:
+            abort(409, description="The team leader is now registered as another member.")
+        if TeamMember.query.filter(
+            db.func.upper(TeamMember.prn) == change_request.prn,
+            TeamMember.id != (
+                leader_account.member_record.id
+                if leader_account.member_record
+                else -1
+            ),
+        ).first():
+            flash("That PRN is already registered. Reject or correct the request.", "danger")
+            return redirect(url_for("main.admin_dashboard"))
+        if User.query.filter(
+            db.func.upper(User.prn) == change_request.prn,
+            User.id != leader_account.id,
+        ).first():
+            flash("That PRN is already assigned to another user.", "danger")
+            return redirect(url_for("main.admin_dashboard"))
+
+        leader_account.display_name = change_request.full_name
+        leader_account.prn = change_request.prn
+        leader_account.roll_number = change_request.roll_number
+        leader_account.department = change_request.department
+        leader_account.academic_year = change_request.year
+        leader_account.division = change_request.division
+        leader_account.email = change_request.email
+        leader_account.phone = change_request.phone
+        team.leader_name = change_request.full_name
+        team.department = change_request.department
+        team.year = change_request.year
+        team.division = change_request.division
+        team.email = change_request.email
+        team.phone = change_request.phone
+        if leader_account.member_record:
+            leader_member_record = leader_account.member_record
+            leader_member_record.full_name = change_request.full_name
+            leader_member_record.prn = change_request.prn
+            leader_member_record.roll_number = change_request.roll_number
+            leader_member_record.department = change_request.department
+            leader_member_record.year = change_request.year
+            leader_member_record.division = change_request.division
+            leader_member_record.email = change_request.email
+            leader_member_record.phone = change_request.phone
+        log(
+            "Approved team leader detail update",
+            f"{team.team_code}: {leader_account.username}",
+        )
+        flash("Team leader details updated after admin approval.", "success")
     elif change_request.action == "remove":
         if not member or not member.active:
             abort(409, description="The requested member is no longer active.")

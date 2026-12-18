@@ -111,6 +111,24 @@ def ensure_member_schema():
             db.session.execute(
                 text(f"ALTER TABLE team_member ADD COLUMN {column} {definition}")
             )
+    request_columns = {
+        column["name"]
+        for column in inspect(db.engine).get_columns(
+            "team_member_change_request"
+        )
+    }
+    if "leader_user_id" not in request_columns:
+        quoted_request_table = db.engine.dialect.identifier_preparer.quote(
+            "team_member_change_request"
+        )
+        quoted_user_table = db.engine.dialect.identifier_preparer.quote("user")
+        db.session.execute(
+            text(
+                f"ALTER TABLE {quoted_request_table} "
+                f"ADD COLUMN leader_user_id INTEGER REFERENCES "
+                f"{quoted_user_table}(id)"
+            )
+        )
     team_columns = {
         column["name"] for column in inspect(db.engine).get_columns("team")
     }

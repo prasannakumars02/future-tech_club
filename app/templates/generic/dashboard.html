@@ -1,6 +1,6 @@
 {% extends 'base.html' %}
 {% from 'macros/rich_text.html' import rich_text_editor %}
-{% from 'macros/member_registration.html' import member_registration_form, member_edit_form %}
+{% from 'macros/member_registration.html' import member_registration_form, member_edit_form, leader_edit_form %}
 {% block content %}
 {% if current_user.role == 'team_member' %}
 <section class="hero panel mb-4"><div class="hero-content"><div class="hero-kicker">STUDENT PORTAL</div><h1>Your contribution is part of the story.</h1><p class="mb-0 text-white-50">Your team, project and exhibition updates in one place.</p></div></section>
@@ -101,7 +101,7 @@
 <section class="surface-card mb-4">
   <div class="section-heading mt-0"><div><h3>My roster change requests</h3><p>Changes appear on the roster only after admin approval.</p></div></div>
   {% for change_request in roster_change_requests %}
-  <div class="member-row d-flex flex-wrap justify-content-between gap-2"><span><strong>{{ change_request.team.team_code }}</strong> · {{ change_request.action|title }}{% if change_request.member %} · {{ change_request.member.full_name }}{% elif change_request.full_name %} · {{ change_request.full_name }}{% endif %}</span><span class="badge text-bg-{{ 'success' if change_request.status == 'Approved' else 'danger' if change_request.status == 'Rejected' else 'warning' }}">{{ change_request.status }}</span></div>
+  <div class="member-row d-flex flex-wrap justify-content-between gap-2"><span><strong>{{ change_request.team.team_code }}</strong> · {% if change_request.action == 'update_leader' %}Update team leader{% else %}{{ change_request.action|title }}{% endif %}{% if change_request.member %} · {{ change_request.member.full_name }}{% elif change_request.full_name %} · {{ change_request.full_name }}{% endif %}</span><span class="badge text-bg-{{ 'success' if change_request.status == 'Approved' else 'danger' if change_request.status == 'Rejected' else 'warning' }}">{{ change_request.status }}</span></div>
   {% endfor %}
 </section>
 {% endif %}
@@ -216,6 +216,9 @@
           {% if leader_department or leader_year or leader_division %}<div class="small muted">{{ leader_department or '—' }}{% if leader_year %} · {{ leader_year }}{% endif %}{% if leader_division %} · Division {{ leader_division }}{% endif %}</div>{% endif %}
           {% if leader_email %}<div class="small">{{ leader_email }}</div>{% endif %}
           {% if leader_phone %}<div class="small muted">Phone: {{ leader_phone }}</div>{% endif %}
+          {% if current_user.role in ['coordinator', 'mentor'] and leader_account %}
+          <details class="mt-2"><summary>Request member detail changes</summary>{{ leader_edit_form(team, leader_account, 'leader-edit-' ~ team.id) }}</details>
+          {% endif %}
         </div>
         {% endif %}
         {% for member in team.members %}

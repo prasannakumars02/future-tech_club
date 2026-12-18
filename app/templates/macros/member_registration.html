@@ -68,3 +68,39 @@
   <div class="col-12"><button class="btn btn-primary btn-sm w-100">Request admin approval for changes</button></div>
 </form>
 {% endmacro %}
+
+{% macro leader_edit_form(team, leader, id_prefix) %}
+{% set leader_department = leader.department or team.department or 'Computer Science and Engineering' %}
+{% set leader_year = leader.academic_year or team.year %}
+{% set leader_division = leader.division or team.division %}
+{% set leader_email = leader.email or team.email %}
+{% set leader_phone = leader.phone or team.phone %}
+<form method="post" action="{{ url_for('main.update_team_leader_details', team_id=team.id) }}" class="row g-2">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  {% for field,label,placeholder,value in [('full_name','Full name','Team leader name',leader.display_name or team.leader_name),('prn','PRN number','Unique PRN',leader.prn),('roll_number','Roll number','Roll number',leader.roll_number)] %}
+  <div class="col-12"><label class="form-label small mb-1" for="{{ id_prefix }}-{{ field }}">{{ label }}</label><input class="form-control" id="{{ id_prefix }}-{{ field }}" name="{{ field }}" placeholder="{{ placeholder }}" value="{{ value or '' }}" {% if field in ['full_name','prn'] %}required{% endif %}></div>
+  {% endfor %}
+  <div class="col-12">
+    <label class="form-label small mb-1" for="{{ id_prefix }}-department">Department</label>
+    <select class="form-select" id="{{ id_prefix }}-department" name="department" required>
+      <option value="Computer Science and Engineering" {% if leader_department == 'Computer Science and Engineering' %}selected{% endif %}>Computer Science and Engineering</option>
+    </select>
+  </div>
+  <div class="col-12">
+    <label class="form-label small mb-1" for="{{ id_prefix }}-year">Year</label>
+    <select class="form-select" id="{{ id_prefix }}-year" name="year" required>
+      {% for year_choice in ['FY','SY','TY','B-Tech'] %}<option value="{{ year_choice }}" {% if leader_year == year_choice %}selected{% endif %}>{{ year_choice }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="col-12">
+    <label class="form-label small mb-1" for="{{ id_prefix }}-division">Division</label>
+    <select class="form-select" id="{{ id_prefix }}-division" name="division" required>
+      {% for division_choice in ['A','B','C'] %}<option value="{{ division_choice }}" {% if leader_division == division_choice %}selected{% endif %}>{{ division_choice }}</option>{% endfor %}
+    </select>
+  </div>
+  {% for field,label,placeholder,value in [('email','Email','student@example.edu',leader_email),('phone','Mobile number','Mobile number',leader_phone)] %}
+  <div class="col-12"><label class="form-label small mb-1" for="{{ id_prefix }}-{{ field }}">{{ label }}</label><input class="form-control" id="{{ id_prefix }}-{{ field }}" name="{{ field }}" placeholder="{{ placeholder }}" value="{{ value or '' }}"></div>
+  {% endfor %}
+  <div class="col-12"><button class="btn btn-primary btn-sm w-100">Request admin approval for changes</button></div>
+</form>
+{% endmacro %}

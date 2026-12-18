@@ -3441,6 +3441,97 @@ class CoreWorkflowTests(unittest.TestCase):
         self.assertIn("COORDINATOR-LEADER-PRN · Roll 12", dashboard_text)
         self.assertIn("leader@example.edu", dashboard_text)
         self.assertIn("Phone: 1234567890", dashboard_text)
+        self.assertEqual(dashboard_text.count("Request member detail changes"), 4)
+
+    def test_team_leader_detail_changes_require_admin_approval(self):
+        with self.app.app_context():
+            team = Team.query.filter_by(team_code="FT_01").one()
+            team.leader_name = "Leader Before"
+            coordinator = User(
+                username="leader_edit_coordinator",
+                role="coordinator",
+                display_name="Leader Edit Coordinator",
+            )
+            coordinator.set_password("Coordinator123!")
+            leader = User(
+                username="leader_edit_account",
+                role="team_leader",
+                display_name="Leader Before",
+                team_id=team.id,
+                prn="LEADER-BEFORE-PRN",
+                roll_number="10",
+                department="Computer Science and Engineering",
+                academic_year="FY",
+                division="A",
+            )
+            leader.set_password("Leader123!")
+            db.session.add_all([coordinator, leader])
+            db.session.flush()
+            db.session.add(
+                CoordinatorTeamAssignment(
+                    coordinator_id=coordinator.id,
+                    team_id=team.id,
+                )
+            )
+            db.session.commit()
+            team_id = team.id
+            leader_id = leader.id
+
+        coordinator_client = self.app.test_client()
+        self.assertEqual(coordinator_client.post("/login", data={
+            "username": "leader_edit_coordinator",
+            "password": "Coordinator123!",
+            "role": "coordinator",
+        }).status_code, 302)
+        response = coordinator_client.post(
+            f"/teams/{team_id}/leader-details",
+            data={
+                "full_name": "Leader After",
+                "prn": "LEADER-AFTER-PRN",
+                "roll_number": "11",
+                "department": "Computer Science and Engineering",
+                "year": "SY",
+                "division": "B",
+                "email": "leader-after@example.edu",
+                "phone": "9000000011",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        with self.app.app_context():
+            change_request = TeamMemberChangeRequest.query.one()
+            self.assertEqual(change_request.action, "update_leader")
+            self.assertIsNone(change_request.member_id)
+            self.assertEqual(change_request.leader_user_id, leader_id)
+            self.assertEqual(
+                db.session.get(User, leader_id).display_name,
+                "Leader Before",
+            )
+            request_id = change_request.id
+
+        admin_client = self.app.test_client()
+        self.assertEqual(admin_client.post("/login", data={
+            "username": "admin",
+            "password": "Admin@12345!",
+            "role": "admin",
+        }).status_code, 302)
+        admin_dashboard = admin_client.get("/admin")
+        self.assertIn(b"Update team leader", admin_dashboard.data)
+        self.assertIn(b"Leader After", admin_dashboard.data)
+        approval = admin_client.post(
+            f"/admin/team-member-requests/{request_id}",
+            data={"decision": "approve"},
+        )
+        self.assertEqual(approval.status_code, 302)
+        with self.app.app_context():
+            leader = db.session.get(User, leader_id)
+            team = db.session.get(Team, team_id)
+            change_request = db.session.get(TeamMemberChangeRequest, request_id)
+            self.assertEqual(leader.display_name, "Leader After")
+            self.assertEqual(leader.prn, "LEADER-AFTER-PRN")
+            self.assertEqual(leader.academic_year, "SY")
+            self.assertEqual(team.leader_name, "Leader After")
+            self.assertEqual(team.year, "SY")
+            self.assertEqual(change_request.status, "Approved")
 
     def test_admin_can_clear_exact_resolved_roster_history_without_changing_roster(self):
         with self.app.app_context():

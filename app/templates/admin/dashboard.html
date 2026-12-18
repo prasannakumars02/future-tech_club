@@ -34,7 +34,7 @@
   {% for change_request in pending_team_member_requests %}
   <div class="member-row">
     <div class="d-flex flex-wrap justify-content-between gap-2">
-      <strong>{{ change_request.team.team_code }} · {{ change_request.action|title }} member</strong>
+      <strong>{{ change_request.team.team_code }} · {% if change_request.action == 'update_leader' %}Update team leader{% else %}{{ change_request.action|title }} member{% endif %}</strong>
       <span class="small muted">Requested by {{ change_request.requester.display_name or change_request.requester.username }} · {{ change_request.created_at.strftime('%d %b %Y, %I:%M %p') }}</span>
     </div>
     {% if change_request.action == 'remove' %}

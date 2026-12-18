@@ -334,6 +334,7 @@ class TeamMemberChangeRequest(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     team_id = db.Column(db.Integer, db.ForeignKey("team.id"), nullable=False)
     member_id = db.Column(db.Integer, db.ForeignKey("team_member.id"))
+    leader_user_id = db.Column(db.Integer, db.ForeignKey("user.id"))
     requested_by = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False)
     reviewed_by = db.Column(db.Integer, db.ForeignKey("user.id"))
     action = db.Column(db.String(20), nullable=False)
@@ -350,6 +351,7 @@ class TeamMemberChangeRequest(db.Model):
     reviewed_at = db.Column(db.DateTime)
     team = db.relationship("Team")
     member = db.relationship("TeamMember")
+    leader_account = db.relationship("User", foreign_keys=[leader_user_id])
     requester = db.relationship("User", foreign_keys=[requested_by])
     reviewer = db.relationship("User", foreign_keys=[reviewed_by])
 
