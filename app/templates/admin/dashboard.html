@@ -117,7 +117,7 @@
     {% for team in all_teams %}
       {% for assignment in phase_assignments_by_team.get(team.id, []) %}
         {% for photo in assignment.prototype_photos %}
-          <div class="col-6 col-md-4 col-xl-2"><a href="{{ url_for('main.phase_projects', assignment_id=assignment.id) }}"><img class="img-fluid rounded border" loading="lazy" src="{{ url_for('main.public_phase_project_photo', photo_id=photo.id) }}" alt="Prototype photo for {{ team.team_code }}"><span class="small d-block mt-1"><strong>{{ team.team_code }}</strong> · {{ assignment.phase.academic_year.year }} {{ assignment.phase.name }}</span></a></div>
+          <div class="col-6 col-md-4 col-xl-2"><a href="{{ url_for('main.phase_projects', assignment_id=assignment.id) }}"><img class="img-fluid rounded border" loading="lazy" src="{{ url_for('main.public_phase_project_photo', photo_id=photo.id) }}" alt="Prototype photo for {{ team.team_code }}"><span class="small d-block mt-1"><strong>{{ team.team_code }}</strong> · {{ assignment.phase.academic_year.year }} {{ assignment.phase.name }}</span></a><form method="post" action="{{ url_for('main.delete_phase_project_photo', assignment_id=assignment.id, photo_id=photo.id) }}" class="mt-1" onsubmit="return confirm('Delete this prototype photo?');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-sm btn-outline-danger">Delete photo</button></form></div>
           {% set photo_count.value = photo_count.value + 1 %}
         {% endfor %}
       {% endfor %}

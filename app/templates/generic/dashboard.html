@@ -20,7 +20,7 @@
     <div class="col-12 col-md-4"><button class="btn btn-primary w-100">Upload photo</button></div>
   </form>
   {% endif %}
-  <div class="row g-2 mt-2">{% for photo in assignment.prototype_photos %}<div class="col-6 col-md-4"><a href="{{ url_for('main.public_phase_project_photo', photo_id=photo.id) }}"><img class="img-fluid rounded border" src="{{ url_for('main.public_phase_project_photo', photo_id=photo.id) }}" alt="Prototype photo for {{ team.team_code }}"></a></div>{% else %}<p class="muted">No prototype photos uploaded for this phase.</p>{% endfor %}</div>
+  <div class="row g-2 mt-2">{% for photo in assignment.prototype_photos %}<div class="col-6 col-md-4"><a href="{{ url_for('main.public_phase_project_photo', photo_id=photo.id) }}"><img class="img-fluid rounded border" src="{{ url_for('main.public_phase_project_photo', photo_id=photo.id) }}" alt="Prototype photo for {{ team.team_code }}"></a>{% if current_user.role == 'team_leader' and not phase_read_only %}<form method="post" action="{{ url_for('main.delete_phase_project_photo', assignment_id=assignment.id, photo_id=photo.id) }}" class="mt-2" onsubmit="return confirm('Delete this prototype photo?');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-sm btn-outline-danger">Delete photo</button></form>{% endif %}</div>{% else %}<p class="muted">No prototype photos uploaded for this phase.</p>{% endfor %}</div>
 </section>
 {% endfor %}
 {% set can_upload_problem_statements = false %}
@@ -117,7 +117,7 @@
     {% for team in teams %}
       {% for assignment in phase_assignments_by_team.get(team.id, []) %}
         {% for photo in assignment.prototype_photos %}
-        <div class="col-6 col-md-4 col-xl-2"><a href="{{ url_for('main.phase_projects', assignment_id=assignment.id) }}"><img class="img-fluid rounded border" src="{{ url_for('main.public_phase_project_photo', photo_id=photo.id) }}" alt="Prototype photo for {{ team.team_code }}"><span class="small d-block mt-1">{{ team.team_code }} · {{ assignment.phase.academic_year.year }} {{ assignment.phase.name }}</span></a></div>
+        <div class="col-6 col-md-4 col-xl-2"><a href="{{ url_for('main.phase_projects', assignment_id=assignment.id) }}"><img class="img-fluid rounded border" src="{{ url_for('main.public_phase_project_photo', photo_id=photo.id) }}" alt="Prototype photo for {{ team.team_code }}"><span class="small d-block mt-1">{{ team.team_code }} · {{ assignment.phase.academic_year.year }} {{ assignment.phase.name }}</span></a>{% if current_user.role in ['mentor','coordinator'] and not assignment.phase.completed and assignment.phase.academic_year.active %}<form method="post" action="{{ url_for('main.delete_phase_project_photo', assignment_id=assignment.id, photo_id=photo.id) }}" class="mt-1" onsubmit="return confirm('Delete this prototype photo?');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-sm btn-outline-danger">Delete photo</button></form>{% endif %}</div>
         {% endfor %}
       {% endfor %}
     {% endfor %}

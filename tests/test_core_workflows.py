@@ -49,6 +49,7 @@ from app.models import (
     PhaseMentorEvaluation,
     PhaseProblemStatement,
     PhaseProjectPhoto,
+    PhaseProjectPhotoContent,
     PhaseTeamAssignment,
     PhaseUserAssignment,
     ProjectPhase,
@@ -2704,6 +2705,61 @@ class CoreWorkflowTests(unittest.TestCase):
             self.assertEqual(user.prn, "NEWPRN001")
             self.assertEqual(member.prn, "NEWPRN001")
 
+    def test_admin_can_correct_student_prn_and_duplicate_values_are_rejected(self):
+        with self.app.app_context():
+            team = Team.query.filter_by(team_code="FT_01").one()
+            student = User(
+                username="prn_correction_student",
+                role="team_member",
+                display_name="PRN Correction Student",
+                team_id=team.id,
+                prn="OLDPRN001",
+            )
+            student.set_password("StudentPassword123!")
+            duplicate = TeamMember(
+                team_id=team.id,
+                full_name="Existing PRN Owner",
+                prn="TAKENPRN001",
+            )
+            db.session.add_all([student, duplicate])
+            db.session.flush()
+            member = TeamMember(
+                team_id=team.id,
+                full_name="PRN Correction Student",
+                prn="OLDPRN001",
+                user=student,
+            )
+            db.session.add(member)
+            user_id = student.id
+            db.session.commit()
+
+        admin = self.app.test_client()
+        self.assertEqual(admin.post("/login", data={
+            "username": "admin",
+            "password": "Admin@12345!",
+            "role": "admin",
+        }).status_code, 302)
+        accounts = admin.get("/admin/users")
+        self.assertIn(b"Edit PRN", accounts.data)
+        self.assertEqual(admin.post(
+            f"/admin/users/{user_id}/prn",
+            data={"prn": "TAKENPRN001"},
+        ).status_code, 302)
+        with self.app.app_context():
+            student = db.session.get(User, user_id)
+            self.assertEqual(student.prn, "OLDPRN001")
+            self.assertEqual(student.member_record.prn, "OLDPRN001")
+
+        self.assertEqual(admin.post(
+            f"/admin/users/{user_id}/prn",
+            data={"prn": "NEWPRN123"},
+        ).status_code, 302)
+        with self.app.app_context():
+            student = db.session.get(User, user_id)
+            self.assertEqual(student.username, "prn_correction_student")
+            self.assertEqual(student.prn, "NEWPRN123")
+            self.assertEqual(student.member_record.prn, "NEWPRN123")
+
     def test_admin_delete_member_removes_roster_entry_and_disables_login(self):
         with self.app.app_context():
             team = Team.query.filter_by(team_code="FT_01").one()
@@ -3879,6 +3935,147 @@ class CoreWorkflowTests(unittest.TestCase):
             dashboard = dashboard_client.get(dashboard_path)
             self.assertEqual(dashboard.status_code, 200)
             self.assertNotIn(b"Upload 1", dashboard.data)
+
+    def test_admin_assigned_staff_and_leader_can_delete_phase_photos(self):
+        with self.app.app_context():
+            team = Team.query.filter_by(team_code="FT_01").one()
+            assignment = PhaseTeamAssignment.query.filter_by(
+                team_id=team.id
+            ).join(ProjectPhase).order_by(ProjectPhase.phase_number).first()
+            leader = User.query.filter_by(
+                team_id=team.id,
+                role="team_leader",
+            ).one()
+            member = User(
+                username="photo_delete_member",
+                role="team_member",
+                display_name="Photo Delete Member",
+                team_id=team.id,
+            )
+            member.set_password("PhotoDeleteMember123!")
+            mentor = User(
+                username="photo_delete_mentor",
+                role="mentor",
+                display_name="Photo Delete Mentor",
+            )
+            mentor.set_password("PhotoDeleteMentor123!")
+            coordinator = User(
+                username="photo_delete_coordinator",
+                role="coordinator",
+                display_name="Photo Delete Coordinator",
+            )
+            coordinator.set_password("PhotoDeleteCoordinator123!")
+            db.session.add_all([member, mentor, coordinator])
+            db.session.flush()
+            db.session.add_all([
+                PhaseUserAssignment(
+                    phase_team_assignment_id=assignment.id,
+                    user_id=member.id,
+                    role="team_member",
+                ),
+                PhaseUserAssignment(
+                    phase_team_assignment_id=assignment.id,
+                    user_id=mentor.id,
+                    role="mentor",
+                ),
+                PhaseUserAssignment(
+                    phase_team_assignment_id=assignment.id,
+                    user_id=coordinator.id,
+                    role="coordinator",
+                ),
+            ])
+            assignment_id = assignment.id
+            db.session.commit()
+
+        delete_cases = (
+            ("admin", "Admin@12345!", "admin", "/admin"),
+            ("FT_01", "ChangeMe123!", "team_leader", "/team"),
+            (
+                "photo_delete_mentor",
+                "PhotoDeleteMentor123!",
+                "mentor",
+                "/role/Mentor",
+            ),
+            (
+                "photo_delete_coordinator",
+                "PhotoDeleteCoordinator123!",
+                "coordinator",
+                "/role/Coordinator",
+            ),
+        )
+        for username, password, role, dashboard_path in delete_cases:
+            with self.app.app_context():
+                filename = f"delete-{role}.png"
+                photo = PhaseProjectPhoto(
+                    phase_team_assignment_id=assignment_id,
+                    filename=filename,
+                    original_name=filename,
+                    uploaded_by=User.query.filter_by(username=username).one().id,
+                )
+                photo.stored_content = PhaseProjectPhotoContent(
+                    data=b"stored prototype photo"
+                )
+                db.session.add(photo)
+                db.session.commit()
+                photo_id = photo.id
+                photo_path = os.path.join(
+                    self.upload_dir.name, "prototype-photos", filename
+                )
+                with open(photo_path, "wb") as saved_photo:
+                    saved_photo.write(b"stored prototype photo")
+
+            client = self.app.test_client()
+            self.assertEqual(client.post("/login", data={
+                "username": username,
+                "password": password,
+                "role": role,
+            }).status_code, 302)
+            dashboard = client.get(dashboard_path)
+            self.assertEqual(dashboard.status_code, 200)
+            self.assertIn(b"Delete photo", dashboard.data)
+            deleted = client.post(
+                f"/projects/{assignment_id}/photos/{photo_id}/delete"
+            )
+            self.assertEqual(deleted.status_code, 302)
+            with self.app.app_context():
+                self.assertIsNone(db.session.get(PhaseProjectPhoto, photo_id))
+                self.assertIsNone(
+                    db.session.get(PhaseProjectPhotoContent, photo_id)
+                )
+                self.assertFalse(os.path.exists(photo_path))
+
+        with self.app.app_context():
+            member_photo = PhaseProjectPhoto(
+                phase_team_assignment_id=assignment_id,
+                filename="member-cannot-delete.png",
+                original_name="member-cannot-delete.png",
+                uploaded_by=User.query.filter_by(
+                    username="photo_delete_member"
+                ).one().id,
+            )
+            member_photo.stored_content = PhaseProjectPhotoContent(
+                data=b"member photo"
+            )
+            db.session.add(member_photo)
+            db.session.commit()
+            member_photo_id = member_photo.id
+
+        member_client = self.app.test_client()
+        self.assertEqual(member_client.post("/login", data={
+            "username": "photo_delete_member",
+            "password": "PhotoDeleteMember123!",
+            "role": "team_member",
+        }).status_code, 302)
+        member_dashboard = member_client.get("/member")
+        self.assertNotIn(b"Delete photo", member_dashboard.data)
+        denied = member_client.post(
+            f"/projects/{assignment_id}/photos/{member_photo_id}/delete"
+        )
+        self.assertEqual(denied.status_code, 403)
+        with self.app.app_context():
+            self.assertIsNotNone(
+                db.session.get(PhaseProjectPhoto, member_photo_id)
+            )
 
     def test_public_media_routes_find_files_on_render_disk_parent_root(self):
         legacy_media_root = os.path.join(self.upload_dir.name, "legacy-layout")

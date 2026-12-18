@@ -5327,6 +5327,42 @@ def update_user_contact(user_id):
     return redirect(url_for("main.admin_users"))
 
 
+@main.route("/admin/users/<int:user_id>/prn", methods=["POST"])
+@roles_required("admin")
+def update_user_prn(user_id):
+    user = db.get_or_404(User, user_id)
+    if user.role not in {"team_leader", "team_member", "coordinator"}:
+        abort(400, description="PRNs can only be assigned to student accounts.")
+    prn = request.form.get("prn", "").strip().upper()
+    if not re.fullmatch(r"[A-Z0-9_/-]{3,60}", prn):
+        flash(
+            "PRN must contain 3–60 letters, numbers, underscores, slashes or hyphens.",
+            "danger",
+        )
+        return redirect(url_for("main.admin_users"))
+
+    member = user.member_record
+    duplicate_member = TeamMember.query.filter(
+        db.func.upper(TeamMember.prn) == prn,
+        TeamMember.id != (member.id if member else -1),
+    ).first()
+    duplicate_user = User.query.filter(
+        db.func.upper(User.prn) == prn,
+        User.id != user.id,
+    ).first()
+    if duplicate_member or duplicate_user:
+        flash("That PRN is already registered to another account.", "danger")
+        return redirect(url_for("main.admin_users"))
+
+    user.prn = prn
+    if member:
+        member.prn = prn
+    log("Updated user PRN", f"{user.username}: {prn}")
+    db.session.commit()
+    flash(f"PRN updated for {user.username}.", "success")
+    return redirect(url_for("main.admin_users"))
+
+
 @main.route("/admin/users/<int:user_id>/toggle", methods=["POST"])
 @roles_required("admin")
 def toggle_user(user_id):
@@ -6680,6 +6716,44 @@ def upload_phase_project_photo(assignment_id):
         f"{len(photos)} prototype photo{'s' if len(photos) != 1 else ''} uploaded for this phase.",
         "success",
     )
+    return redirect(url_for("main.phase_projects", assignment_id=assignment.id))
+
+
+@main.route(
+    "/projects/<int:assignment_id>/photos/<int:photo_id>/delete",
+    methods=["POST"],
+)
+@login_required
+def delete_phase_project_photo(assignment_id, photo_id):
+    allowed_roles = {"admin", "team_leader", "mentor", "coordinator"}
+    if current_user.role not in allowed_roles:
+        abort(403)
+    assignment = phase_assignment_for_user(
+        assignment_id, current_user, allowed_roles
+    )
+    if phase_is_read_only(assignment.phase):
+        abort(409, description="Completed phase project files are read-only.")
+    photo = PhaseProjectPhoto.query.filter_by(
+        id=photo_id,
+        phase_team_assignment_id=assignment.id,
+    ).first_or_404()
+    filename = photo.filename
+    original_name = photo.original_name
+    db.session.delete(photo)
+    log(
+        "Deleted phase prototype photo",
+        f"{assignment.team.team_code} · {assignment.phase.name}: {original_name}",
+    )
+    db.session.commit()
+
+    if (
+        not PhaseProjectPhoto.query.filter_by(filename=filename).first()
+        and os.path.basename(filename) == filename
+    ):
+        photo_path = find_uploaded_file_path(filename, ("prototype-photos",))
+        if photo_path and os.path.isfile(photo_path):
+            os.remove(photo_path)
+    flash("Prototype photo deleted.", "success")
     return redirect(url_for("main.phase_projects", assignment_id=assignment.id))
 
 
