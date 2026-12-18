@@ -3901,7 +3901,7 @@ def admin_dashboard():
     nominations_generated = db.session.get(SiteSetting, "nominations_generated")
     return render_template("admin/dashboard.html",
         teams=Team.query.count(), users=User.query.count(),
-        members=TeamMember.query.filter_by(active=True).count(),
+        members=sum(roster_member_counts.values()),
         videos=ProjectVideo.query.count(),
         student_login_count=student_login_count,
         faculty_login_count=faculty_login_count,
@@ -4038,6 +4038,7 @@ def admin_overview(section):
     members = []
     videos = []
     winner_records = []
+    roster_member_counts = {}
     if section in {"mentors", "coordinators"}:
         role = "mentor" if section == "mentors" else "coordinator"
         users = User.query.filter_by(role=role).order_by(
@@ -4048,10 +4049,51 @@ def admin_overview(section):
         if section == "pending-teams":
             query = query.filter_by(registration_status="Pending")
         teams = query.all()
+        roster_member_counts = {
+            team.id: team_roster_display(team)[1] for team in teams
+        }
     elif section == "members":
-        members = TeamMember.query.filter_by(active=True).join(Team).order_by(
-            Team.team_code, TeamMember.full_name
-        ).all()
+        for team in Team.query.order_by(Team.team_code).all():
+            leader_member, _ = team_roster_display(team)
+            for member in team.members:
+                members.append({
+                    "full_name": member.full_name,
+                    "prn": member.prn,
+                    "team_code": team.team_code,
+                    "department": member.department,
+                    "year": member.year,
+                    "username": member.user.username if member.user else "",
+                    "role": (
+                        "Team Leader"
+                        if leader_member and member.id == leader_member.id
+                        else "Team Member"
+                    ),
+                })
+            if (team.leader_name or "").strip() and not leader_member:
+                leader_account = team_leader_account(team)
+                members.append({
+                    "full_name": team.leader_name.strip(),
+                    "prn": leader_account.prn if leader_account else "",
+                    "team_code": team.team_code,
+                    "department": (
+                        leader_account.department
+                        if leader_account and leader_account.department
+                        else team.department
+                    ),
+                    "year": (
+                        leader_account.academic_year
+                        if leader_account and leader_account.academic_year
+                        else team.year
+                    ),
+                    "username": leader_account.username if leader_account else "",
+                    "role": "Team Leader",
+                })
+        members.sort(
+            key=lambda member: (
+                member["team_code"],
+                member["full_name"].casefold(),
+            )
+        )
     elif section == "videos":
         videos = ProjectVideo.query.order_by(ProjectVideo.uploaded_at.desc()).all()
     elif section == "winners":
@@ -4063,6 +4105,7 @@ def admin_overview(section):
         users=users,
         teams=teams,
         members=members,
+        roster_member_counts=roster_member_counts,
         videos=videos,
         winners=winner_records,
     )
@@ -6040,6 +6083,27 @@ def team_roster_display(team):
     return leader_member, roster_member_count
 
 
+def team_leader_account(team):
+    normalized_leader_name = (team.leader_name or "").strip().casefold()
+    if not normalized_leader_name:
+        return None
+    leader_accounts = User.query.filter_by(
+        team_id=team.id, role="team_leader"
+    ).order_by(User.active.desc(), User.id.desc()).all()
+    matching_account = next(
+        (
+            account
+            for account in leader_accounts
+            if (account.display_name or "").strip().casefold()
+            == normalized_leader_name
+        ),
+        None,
+    )
+    if matching_account is not None:
+        return matching_account
+    return leader_accounts[0] if len(leader_accounts) == 1 else None
+
+
 @main.route("/team/update", methods=["POST"])
 @roles_required("team_leader")
 def team_update():
@@ -6570,23 +6634,9 @@ def team_details(team_id):
         abort(404)
 
     leader_member, roster_member_count = team_roster_display(team)
-    leader_account = None
-    if team.leader_name and not leader_member:
-        normalized_leader_name = team.leader_name.strip().casefold()
-        leader_accounts = User.query.filter_by(
-            team_id=team.id, role="team_leader"
-        ).order_by(User.active.desc(), User.id.desc()).all()
-        leader_account = next(
-            (
-                account
-                for account in leader_accounts
-                if (account.display_name or "").strip().casefold()
-                == normalized_leader_name
-            ),
-            None,
-        )
-        if leader_account is None and len(leader_accounts) == 1:
-            leader_account = leader_accounts[0]
+    leader_account = (
+        team_leader_account(team) if team.leader_name and not leader_member else None
+    )
     is_staff = current_user.role in {"admin", "mentor", "coordinator"}
     score_details = approved_team_score_details(team)
     if current_user.role == "admin":

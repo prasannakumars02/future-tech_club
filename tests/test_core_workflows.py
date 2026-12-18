@@ -3320,6 +3320,14 @@ class CoreWorkflowTests(unittest.TestCase):
         response = self.client.get("/admin")
         self.assertEqual(response.status_code, 200)
         self.assertIn(b'data-label="Members">4</td>', response.data)
+        self.assertIn(
+            b'<h2>4</h2><div class="stat-label">Members</div>',
+            response.data,
+        )
+        members_response = self.client.get("/admin/overview/members")
+        self.assertEqual(members_response.status_code, 200)
+        self.assertIn(b"Dashboard Team Leader", members_response.data)
+        self.assertIn(b"<td>Team Leader</td>", members_response.data)
 
     def test_admin_dashboard_does_not_count_registered_leader_twice(self):
         with self.app.app_context():
@@ -3348,6 +3356,26 @@ class CoreWorkflowTests(unittest.TestCase):
             if b">FT_99</strong>" in row
         )
         self.assertIn(b'data-label="Members">2</td>', team_row)
+        self.assertIn(
+            b'<h2>2</h2><div class="stat-label">Members</div>',
+            response.data,
+        )
+        members_response = self.client.get("/admin/overview/members")
+        team_member_rows = [
+            row for row in members_response.data.split(b"<tr>")
+            if b"<td>FT_99</td>" in row
+        ]
+        self.assertEqual(len(team_member_rows), 2)
+        self.assertTrue(
+            any(b"<td>Team Leader</td>" in row for row in team_member_rows)
+        )
+        teams_response = self.client.get("/admin/overview/teams")
+        self.assertEqual(teams_response.status_code, 200)
+        team_row = next(
+            row for row in teams_response.data.split(b"<tr>")
+            if b"<strong>FT_99</strong>" in row
+        )
+        self.assertIn(b"<td>2</td>", team_row)
 
     def test_admin_can_clear_exact_resolved_roster_history_without_changing_roster(self):
         with self.app.app_context():

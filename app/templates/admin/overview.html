@@ -136,14 +136,14 @@
 {% elif section in ['teams', 'pending-teams'] %}
 <section class="surface-card p-0 overflow-hidden"><div class="table-responsive"><table class="table table-hover align-middle mb-0">
   <thead><tr><th>Team_ID</th><th>Team name</th><th>Leader</th><th>Domain</th><th>Project</th><th>Members</th><th>Status</th></tr></thead><tbody>
-  {% for team in teams %}<tr><td><a href="{{ url_for('main.team_details', team_id=team.id) }}"><strong>{{ team.team_code }}</strong></a></td><td>{{ team.name or '—' }}</td><td>{{ team.leader_name or '—' }}</td><td>{{ team.domain.name if team.domain else 'Not assigned' }}</td><td>{{ team.project_title or 'Not submitted' }}</td><td>{{ team.members|length }}</td><td>{{ team.registration_status }}</td></tr>
+  {% for team in teams %}<tr><td><a href="{{ url_for('main.team_details', team_id=team.id) }}"><strong>{{ team.team_code }}</strong></a></td><td>{{ team.name or '—' }}</td><td>{{ team.leader_name or '—' }}</td><td>{{ team.domain.name if team.domain else 'Not assigned' }}</td><td>{{ team.project_title or 'Not submitted' }}</td><td>{{ roster_member_counts[team.id] }}</td><td>{{ team.registration_status }}</td></tr>
   {% else %}<tr><td colspan="7" class="muted text-center py-4">No teams found.</td></tr>{% endfor %}
   </tbody></table></div></section>
 {% elif section == 'members' %}
 <section class="surface-card p-0 overflow-hidden"><div class="table-responsive"><table class="table table-hover align-middle mb-0">
-  <thead><tr><th>Name</th><th>Student ID</th><th>Team_ID</th><th>Department</th><th>Year</th><th>Username</th></tr></thead><tbody>
-  {% for member in members %}<tr><td>{{ member.full_name }}</td><td>{{ member.prn }}</td><td>{{ member.team.team_code }}</td><td>{{ member.department or '—' }}</td><td>{{ member.year or '—' }}</td><td>{{ member.user.username if member.user else 'No account' }}</td></tr>
-  {% else %}<tr><td colspan="6" class="muted text-center py-4">No members found.</td></tr>{% endfor %}
+  <thead><tr><th>Name</th><th>Student ID</th><th>Team_ID</th><th>Department</th><th>Year</th><th>Username</th><th>Role</th></tr></thead><tbody>
+  {% for member in members %}<tr><td>{{ member.full_name }}</td><td>{{ member.prn or '—' }}</td><td>{{ member.team_code }}</td><td>{{ member.department or '—' }}</td><td>{{ member.year or '—' }}</td><td>{{ member.username or 'No account' }}</td><td>{{ member.role }}</td></tr>
+  {% else %}<tr><td colspan="7" class="muted text-center py-4">No members found.</td></tr>{% endfor %}
   </tbody></table></div></section>
 {% elif section == 'videos' %}
 <section class="surface-card p-0 overflow-hidden"><div class="table-responsive"><table class="table table-hover align-middle mb-0">
