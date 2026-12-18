@@ -2424,6 +2424,69 @@ class CoreWorkflowTests(unittest.TestCase):
         self.assertIn(b"Team Leader", response.data)
         self.assertIn(b"Roster Student 3", response.data)
 
+    def test_team_rosters_do_not_duplicate_a_registered_team_leader(self):
+        with self.app.app_context():
+            team = Team(team_code="FT_99", leader_name="Visible Team Leader")
+            db.session.add(team)
+            db.session.flush()
+            leader = User(
+                username="roster_duplicate_leader",
+                role="team_leader",
+                display_name="Visible Team Leader",
+                team_id=team.id,
+            )
+            leader.set_password("Leader123!")
+            db.session.add(leader)
+            db.session.add_all([
+                TeamMember(
+                    team_id=team.id,
+                    full_name=" visible team leader ",
+                    prn="MATCHLEADER001",
+                    user=leader,
+                ),
+                TeamMember(
+                    team_id=team.id,
+                    full_name="Other Student",
+                    prn="MATCHLEADER002",
+                ),
+            ])
+            db.session.commit()
+            team_id = team.id
+
+        self.assertEqual(
+            self.login("roster_duplicate_leader", "Leader123!").status_code,
+            302,
+        )
+        dashboard_response = self.client.get("/team")
+        self.assertEqual(dashboard_response.status_code, 200)
+        dashboard_text = dashboard_response.get_data(as_text=True)
+        dashboard_roster = dashboard_text.split(
+            "<h3>Registered students</h3>", 1
+        )[1].split("</section>", 1)[0]
+        self.assertIn("2 in your team", dashboard_roster)
+        self.assertEqual(dashboard_roster.count("Visible Team Leader"), 1)
+        self.assertIn("MATCHLEADER001", dashboard_roster)
+        self.assertIn("Team Leader", dashboard_roster)
+
+        admin_client = self.app.test_client()
+        self.assertEqual(
+            admin_client.post("/login", data={
+                "username": "admin",
+                "password": "Admin@12345!",
+                "role": "admin",
+            }).status_code,
+            302,
+        )
+        details_response = admin_client.get(f"/teams/{team_id}/details")
+        self.assertEqual(details_response.status_code, 200)
+        details_text = details_response.get_data(as_text=True)
+        members_roster = details_text.split(
+            '<h4 class="mt-4">Members · 2</h4>', 1
+        )[1].split("</section>", 1)[0]
+        self.assertEqual(members_roster.count("Visible Team Leader"), 1)
+        self.assertIn("MATCHLEADER001", members_roster)
+        self.assertIn("Team Leader", members_roster)
+
     def test_leaders_and_members_cannot_manage_team_members(self):
         with self.app.app_context():
             team = Team.query.filter_by(team_code="FT_01").one()

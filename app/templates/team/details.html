@@ -85,13 +85,14 @@
       <div class="member-row"><strong>Leader</strong><div>{{ team.leader_name or '—' }}</div></div>
       <div class="member-row"><strong>Department / year / division</strong><div>{{ team.department or '—' }}{% if team.year %} · {{ team.year }}{% endif %}{% if team.division %} · Division {{ team.division }}{% endif %}</div></div>
       <div class="member-row"><strong>Contact</strong><div>{{ team.email or '—' }}{% if team.phone %} · {{ team.phone }}{% endif %}</div></div>
-      <h4 class="mt-4">Members · {{ team.members|length + (1 if team.leader_name else 0) }}</h4>
-      {% if team.leader_name %}
-      <div class="member-row"><strong>{{ team.leader_name }}</strong><div class="small muted">Team Leader</div></div>
+      <h4 class="mt-4">Members · {{ roster_member_count }}</h4>
+      {% if team.leader_name|trim and not leader_member %}
+      <div class="member-row"><strong>{{ team.leader_name|trim }}</strong><div class="small muted">Team Leader</div></div>
       {% endif %}
       {% for member in team.members %}
-      <div class="member-row"><strong>{{ member.full_name }}</strong><div class="small muted">{{ member.prn }}{% if member.roll_number %} · {{ member.roll_number }}{% endif %}</div><div class="small">{{ member.department }}{% if member.year %} · {{ member.year }}{% endif %}{% if member.division %} · Division {{ member.division }}{% endif %}</div></div>
-      {% else %}{% if not team.leader_name %}<p class="muted">No team members registered.</p>{% endif %}{% endfor %}
+      {% set is_team_leader = leader_member and member.id == leader_member.id %}
+      <div class="member-row"><strong>{% if is_team_leader %}{{ team.leader_name|trim }}{% else %}{{ member.full_name }}{% endif %}</strong>{% if is_team_leader %}<div class="small muted">Team Leader</div>{% endif %}<div class="small muted">{{ member.prn }}{% if member.roll_number %} · {{ member.roll_number }}{% endif %}</div><div class="small">{{ member.department }}{% if member.year %} · {{ member.year }}{% endif %}{% if member.division %} · Division {{ member.division }}{% endif %}</div></div>
+      {% else %}{% if roster_member_count == 0 %}<p class="muted">No team members registered.</p>{% endif %}{% endfor %}
     </section>
   </div>
 </div>

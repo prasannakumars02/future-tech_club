@@ -5992,11 +5992,14 @@ def team_dashboard():
     team = db.session.get(Team, current_user.team_id)
     if not team:
         abort(403)
+    leader_member, roster_member_count = team_roster_display(team)
     final_results_available = public_leaderboard_published()
     phase_assignments_by_team = visible_phase_assignments_by_team(current_user)
     return render_template(
         "team/dashboard.html",
         team=team,
+        leader_member=leader_member,
+        roster_member_count=roster_member_count,
         phase_assignments_by_team=phase_assignments_by_team,
         team_phase_assignments=phase_assignments_by_team.get(team.id, []),
         certificates=certificates_for_user(current_user),
@@ -6011,6 +6014,27 @@ def team_dashboard():
         ),
         final_leaderboard_published=final_results_available,
     )
+
+
+def team_roster_display(team):
+    leader_name = (team.leader_name or "").strip()
+    normalized_leader_name = leader_name.casefold()
+    members = team.members
+    leader_member = next(
+        (
+            member
+            for member in members
+            if normalized_leader_name
+            and (member.full_name or "").strip().casefold()
+            == normalized_leader_name
+        ),
+        None,
+    )
+    roster_member_count = len(members) + (
+        1 if leader_name and leader_member is None else 0
+    )
+    return leader_member, roster_member_count
+
 
 @main.route("/team/update", methods=["POST"])
 @roles_required("team_leader")
@@ -6541,6 +6565,7 @@ def team_details(team_id):
     if not team or not can_view_team(current_user, team):
         abort(404)
 
+    leader_member, roster_member_count = team_roster_display(team)
     is_staff = current_user.role in {"admin", "mentor", "coordinator"}
     score_details = approved_team_score_details(team)
     if current_user.role == "admin":
@@ -6567,6 +6592,8 @@ def team_details(team_id):
     return render_template(
         "team/details.html",
         team=team,
+        leader_member=leader_member,
+        roster_member_count=roster_member_count,
         is_staff=is_staff,
         can_upload_problem_statements=current_user.role in {
             "admin", "team_leader", "mentor", "coordinator"
