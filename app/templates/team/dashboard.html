@@ -126,7 +126,13 @@
   </div>
   <div class="col-xl-4">
     <section class="surface-card">
-      <div class="section-heading mt-0"><div><h3>Registered students</h3><p>{{ team.members|length }} in your team</p></div></div>
+      <div class="section-heading mt-0"><div><h3>Registered students</h3><p>{{ team.members|length + (1 if team.leader_name else 0) }} in your team</p></div></div>
+      {% if team.leader_name %}
+      <div class="member-row">
+        <div class="member-name">{{ team.leader_name }}</div>
+        <div class="small muted">Username: {{ current_user.username }} · Team Leader</div>
+      </div>
+      {% endif %}
       {% for member in team.members %}
       <div class="member-row">
         <div class="member-name">{{ member.full_name }}</div>
@@ -134,7 +140,7 @@
         <div class="small muted">{{ member.department }}{% if member.year %} · {{ member.year }}{% endif %}{% if member.division %} · Division {{ member.division }}{% endif %}</div>
         {% if member.email %}<div class="small">{{ member.email }}</div>{% endif %}
       </div>
-      {% else %}<div class="empty-state">Your member list is ready for its first student.</div>{% endfor %}
+      {% else %}{% if not team.leader_name %}<div class="empty-state">Your member list is ready for its first student.</div>{% endif %}{% endfor %}
       <hr>
       <div class="small muted">Mentor and coordinator are assigned by the event admin after registration review.</div>
     </section>

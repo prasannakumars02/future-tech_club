@@ -2389,6 +2389,41 @@ class CoreWorkflowTests(unittest.TestCase):
         self.assertIn(b"FT_01", response.data)
         self.assertEqual(self.client.get("/admin").status_code, 403)
 
+    def test_team_dashboard_roster_includes_leader_and_counts_them(self):
+        with self.app.app_context():
+            team = Team(team_code="FT_99", leader_name="Visible Team Leader")
+            db.session.add(team)
+            db.session.flush()
+            leader = User(
+                username="team_list_leader",
+                role="team_leader",
+                display_name="Visible Team Leader",
+                team_id=team.id,
+            )
+            leader.set_password("Leader123!")
+            db.session.add(leader)
+            db.session.add_all([
+                TeamMember(
+                    team_id=team.id,
+                    full_name=f"Roster Student {index}",
+                    prn=f"LISTTEST00{index}",
+                )
+                for index in range(1, 4)
+            ])
+            db.session.commit()
+
+        self.assertEqual(
+            self.login("team_list_leader", "Leader123!").status_code,
+            302,
+        )
+        response = self.client.get("/team")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"4 in your team", response.data)
+        self.assertIn(b"Visible Team Leader", response.data)
+        self.assertIn(b"Username: team_list_leader", response.data)
+        self.assertIn(b"Team Leader", response.data)
+        self.assertIn(b"Roster Student 3", response.data)
+
     def test_leaders_and_members_cannot_manage_team_members(self):
         with self.app.app_context():
             team = Team.query.filter_by(team_code="FT_01").one()
